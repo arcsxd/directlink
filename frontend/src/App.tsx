@@ -125,7 +125,7 @@ function Shell() {
   const enter = fallback.current ? `screen-${fallback.current}` : '';
   return (
     <>
-      <main key={shown} className={cx('min-h-full', enter)} data-screen={shown}>
+      <main key={shown} className={cx('flex min-h-full flex-col', enter)} data-screen={shown}>
         {shown === 'home' && <HomePage />}
         {shown === 'pair' && <PairPage />}
         {shown === 'session' && <SessionPage />}

@@ -43,6 +43,13 @@ body,
   height: 100%;
 }
 
+/* Each screen fills the viewport, so the composer sits at the bottom even with an
+   empty conversation (a percentage min-height can't resolve under a min-height parent). */
+main[data-screen] > * {
+  flex: 1 0 auto;
+  width: 100%;
+}
+
 /* No zoom: double-tap zoom is disabled by touch-action; pinch is blocked in main.tsx. */
 html {
   touch-action: manipulation;
