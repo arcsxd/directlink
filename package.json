@@ -1,0 +1,31 @@
+{
+  "name": "directlink",
+  "private": true,
+  "version": "0.1.0",
+  "description": "DirectLink — transferência P2P de arquivos e mensagens entre dispositivos (WebRTC + WKWebView).",
+  "license": "MIT",
+  "type": "module",
+  "workspaces": [
+    "shared",
+    "signaling",
+    "frontend"
+  ],
+  "engines": {
+    "node": ">=20.11"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:signaling": "npm run dev -w signaling",
+    "dev:frontend": "npm run dev -w frontend",
+    "build": "npm run build -w signaling && npm run build -w frontend",
+    "build:pages": "npm run build:pages -w frontend",
+    "build:ios": "npm run build:ios -w frontend",
+    "typecheck": "npm run typecheck -w shared && npm run typecheck -w signaling && npm run typecheck -w frontend",
+    "test": "npm run test -w shared && npm run test -w signaling && npm run test -w frontend",
+    "test:e2e": "npm run build -w signaling && npm run build:e2e -w frontend && node --test --test-concurrency=1 tests/e2e/transfer.e2e.mjs",
+    "start:signaling": "npm run start -w signaling"
+  },
+  "devDependencies": {
+    "playwright": "^1.63.0"
+  }
+}
