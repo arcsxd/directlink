@@ -21,6 +21,8 @@ export interface ComposeItem {
 
 export interface AppState {
   ready: boolean;
+  /** Startup failure shown instead of a blank screen. */
+  fatal?: string;
   screen: Screen;
   /** What the user tapped on Home (affects default pairing tab and landing view). */
   intent: 'send' | 'receive';
@@ -64,10 +66,27 @@ class AppStore {
   async init() {
     if (this.initStarted) return; // React StrictMode runs effects twice in development
     this.initStarted = true;
-    const caps = await detectCapabilities();
-    this.session.dispose();
-    this.session = new Session(this.state.settings, caps);
-    this.bindSession();
+    const watchdog = setTimeout(() => {
+      if (!this.state.ready) this.set({ ready: true, fatal: 'A inicialização demorou demais. Feche e abra o app de novo; se continuar, abra o endereço no Safari.' });
+    }, 10_000);
+    let caps = this.state.caps;
+    try {
+      caps = await detectCapabilities();
+    } catch (e) {
+      console.warn('[init] capability detection failed', e);
+    }
+    try {
+      this.session.dispose();
+      this.session = new Session(this.state.settings, caps);
+      this.bindSession();
+    } catch (e) {
+      console.error('[init] failed', e);
+      clearTimeout(watchdog);
+      this.set({ ready: true, fatal: (e as Error)?.message || String(e) });
+      return;
+    }
+    clearTimeout(watchdog);
+    if (this.state.fatal) return;
     this.set({ caps, ready: true, session: this.session.snapshot });
     this.consumeInviteFromUrl();
     window.addEventListener('hashchange', () => this.consumeInviteFromUrl());

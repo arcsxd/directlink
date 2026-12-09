@@ -9,6 +9,8 @@ createRoot(document.getElementById('root')!).render(
     <App />
   </StrictMode>,
 );
+// The React tree now owns the screen (boot/fatal states included): drop the static guard.
+(window as Window & { __dlBooted?: () => void }).__dlBooted?.();
 
 // PWA: offline app shell. Not used inside the iOS app (assets are bundled there).
 if ('serviceWorker' in navigator && import.meta.env.PROD && !isNativeApp() && location.protocol === 'https:') {

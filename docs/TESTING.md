@@ -18,6 +18,7 @@ Nada é simulado na conexão: sobem o **servidor de sinalização real** (proces
 | Pareamento pelo link de convite (conteúdo do QR) | Ambos "verificados" (HMAC); segredo removido da barra de endereço |
 | Texto + JPEG + PNG + PDF (nome com acento e espaço) + ZIP + `.swift` + CSV + extensão personalizada + 24 MB binário + arquivo vazio | SHA-256 do original (Node) = SHA-256 calculado pelo app = SHA-256 do arquivo gravado (Web Crypto) |
 | Primeira mensagem do canal perdida (corrida vista no CI, reproduzida descartando-a no anfitrião) | Handshake se recupera com o reenvio do `hello`; mensagem seguinte entregue |
+| Abertura com API de armazenamento que nunca responde (modo Tela de Início simulado) | App aparece em < 3 s com OPFS desativado; nunca tela vazia |
 | Resposta no sentido inverso | Texto recebido e exibido |
 | Recusa | Emissor vê "recusado" |
 | Pausa pelo receptor | Emissor para de enviar (bytes enviados não mudam) e retoma |

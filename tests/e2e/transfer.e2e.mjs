@@ -149,6 +149,24 @@ describe('DirectLink end-to-end (two browsers, real WebRTC)', () => {
     }
   });
 
+  it('starts even when a storage API never answers (iOS home-screen app)', async () => {
+    const A = await launchDevice('A', signaling.url);
+    await A.context.addInitScript(() => {
+      Object.defineProperty(navigator, 'standalone', { get: () => true });
+      if (navigator.storage) navigator.storage.getDirectory = () => new Promise(() => {});
+    });
+    try {
+      const t0 = Date.now();
+      await A.page.goto(web.url);
+      await A.page.getByTestId('btn-receive').waitFor({ timeout: 8000 });
+      const ms = Date.now() - t0;
+      assert.equal(await A.page.evaluate(() => window.__directlink.state.caps.opfsWritable), false);
+      report.push(`[e2e] stuck storage API at startup → app rendered in ${ms} ms with OPFS disabled (no blank screen)`);
+    } finally {
+      await A.close();
+    }
+  });
+
   it('pairs by invite link (QR content) and authenticates automatically with the secret', async () => {
     const A = await launchDevice('Host', signaling.url);
     const B = await launchDevice('Guest', signaling.url);

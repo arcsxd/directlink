@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { Component, useEffect, type ReactNode } from 'react';
 import { store, useApp } from './hooks/store.ts';
 import { HomePage } from './pages/HomePage.tsx';
 import { PairPage } from './pages/PairPage.tsx';
@@ -30,13 +30,59 @@ function Toasts() {
   );
 }
 
+function BootScreen() {
+  return (
+    <div className="flex min-h-full items-center justify-center text-[15px] text-ink-2" data-testid="booting">
+      Iniciando…
+    </div>
+  );
+}
+
+export function FatalScreen({ message }: { message: string }) {
+  return (
+    <div className="flex min-h-full flex-col items-center justify-center gap-4 px-8 text-center" data-testid="fatal">
+      <div className="text-bad">
+        <IconAlert size={36} />
+      </div>
+      <h1 className="text-[20px] font-semibold text-ink">O DirectLink não conseguiu iniciar</h1>
+      <p className="max-w-sm break-words text-[14px] text-ink-2">{message}</p>
+      <button className="rounded-2xl bg-accent px-5 py-3 text-[15px] font-semibold text-white" onClick={() => location.reload()}>
+        Recarregar
+      </button>
+    </div>
+  );
+}
+
+class ErrorBoundary extends Component<{ children: ReactNode }, { error: string | null }> {
+  state = { error: null as string | null };
+  static getDerivedStateFromError(e: unknown) {
+    return { error: (e as Error)?.message || String(e) };
+  }
+  componentDidCatch(e: unknown) {
+    console.error('[ui] render failed', e);
+  }
+  render() {
+    return this.state.error ? <FatalScreen message={this.state.error} /> : this.props.children;
+  }
+}
+
 export function App() {
+  return (
+    <ErrorBoundary>
+      <Shell />
+    </ErrorBoundary>
+  );
+}
+
+function Shell() {
   const screen = useApp((s) => s.screen);
   const ready = useApp((s) => s.ready);
+  const fatal = useApp((s) => s.fatal);
   useEffect(() => {
     void store.init();
   }, []);
-  if (!ready) return null;
+  if (!ready) return <BootScreen />;
+  if (fatal) return <FatalScreen message={fatal} />;
   return (
     <>
       <main key={screen} className="min-h-full" data-screen={screen}>

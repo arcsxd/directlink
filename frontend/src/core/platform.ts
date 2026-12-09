@@ -48,16 +48,39 @@ export interface Capabilities {
   clipboardRead: boolean;
 }
 
+/** Rejects if `p` does not settle in `ms` (some storage APIs can hang on iOS). */
+export function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(`${what}: sem resposta em ${ms} ms`)), ms);
+    p.then(
+      (v) => {
+        clearTimeout(t);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(t);
+        reject(e);
+      },
+    );
+  });
+}
+
+async function probeOpfsWritable(): Promise<boolean> {
+  const root = await navigator.storage?.getDirectory?.();
+  if (!root) return false;
+  const h = await root.getFileHandle('.dl-probe', { create: true });
+  const ok = typeof (h as FileSystemFileHandle & { createWritable?: unknown }).createWritable === 'function';
+  await root.removeEntry('.dl-probe').catch(() => {});
+  return ok;
+}
+
 export async function detectCapabilities(): Promise<Capabilities> {
   let opfsWritable = false;
   try {
-    const root = await navigator.storage?.getDirectory?.();
-    if (root) {
-      const h = await root.getFileHandle('.dl-probe', { create: true });
-      opfsWritable = typeof (h as FileSystemFileHandle & { createWritable?: unknown }).createWritable === 'function';
-      await root.removeEntry('.dl-probe').catch(() => {});
-    }
-  } catch {
+    // Never let a stuck storage API keep the app from starting.
+    opfsWritable = await withTimeout(probeOpfsWritable(), 2500, 'OPFS');
+  } catch (e) {
+    console.warn('[caps] OPFS unavailable', e);
     opfsWritable = false;
   }
   let webShareFiles = false;

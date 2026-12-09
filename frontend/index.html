@@ -18,6 +18,9 @@
   </head>
   <body>
     <div id="root"></div>
+    <!-- Shown until the app mounts; boot.js turns it into an error message if loading fails. -->
+    <div id="dl-boot" style="position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:32px;text-align:center;font:15px -apple-system,system-ui,sans-serif;color:#8a909c">Carregando…</div>
+    <script src="./boot.js"></script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -55,5 +55,5 @@ Tudo o que é "dependente de versão" é **detectado em tempo de execução** pe
 
 ## Navegadores
 
-- O PWA no iOS (Tela de Início) tem as mesmas limitações do Safari, com armazenamento separado do Safari.
+- O PWA no iOS (Tela de Início) tem as mesmas limitações do Safari, com armazenamento separado do Safari. Se uma API de armazenamento não responder na abertura, o app desiste dela em 2,5 s (recebimento passa a usar memória) em vez de ficar com a tela vazia; falhas de inicialização aparecem como mensagem com botão *Recarregar*.
 - No modo privado, `localStorage`/OPFS podem estar indisponíveis ou ter cota bem menor: histórico e ajustes não persistem; o recebimento usa memória ou falha ao esgotar a cota (com a mensagem “Sem espaço”). Isso foi reproduzido nos testes: um perfil efêmero do Chromium esgotou a cota em ~990 MB de 1 GB.
