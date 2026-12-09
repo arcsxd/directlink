@@ -71,6 +71,7 @@ export async function launchDevice(name, signalingUrl, opts = {}) {
   page.on('console', (m) => logs.push(`[${name}] ${m.type()}: ${m.text()}`));
   page.on('pageerror', (e) => logs.push(`[${name}] pageerror: ${e.message}`));
   return {
+    name,
     context,
     page,
     logs,
@@ -79,6 +80,21 @@ export async function launchDevice(name, signalingUrl, opts = {}) {
       await rm(userDataDir, { recursive: true, force: true });
     },
   };
+}
+
+/** Prints app state and browser console of each device (for CI failures). */
+export async function dumpDiagnostics(reason, ...devices) {
+  console.log(`[diag] ${reason}`);
+  for (const d of devices) {
+    const st = await d.page
+      .evaluate(() => {
+        const s = window.__directlink?.session;
+        return { url: location.href, trace: s?.trace, state: window.__directlink?.state?.session, sig: s?.signaling?.state, pc: s?.link?.pc?.connectionState, ice: s?.link?.pc?.iceConnectionState, ch: s?.link?.channel?.readyState };
+      })
+      .catch((err) => ({ error: String(err) }));
+    console.log(`[diag] ${d.name}`, JSON.stringify(st));
+    for (const l of d.logs.slice(-40)) console.log(`[diag] ${l}`);
+  }
 }
 
 /** Pairs two devices through the real UI using the numeric code. Returns the code. */
@@ -93,10 +109,19 @@ export async function pairWithCode(host, guest, appUrl) {
   await guest.page.getByTestId('tab-join').click();
   await guest.page.getByTestId('code-input').fill(code);
   await guest.page.getByTestId('join').click();
-  await host.page.getByTestId('peer-name').waitFor({ timeout: 30_000 });
-  await guest.page.getByTestId('peer-name').waitFor({ timeout: 30_000 });
-  await host.page.waitForFunction(() => window.__directlink.state.session.conn === 'connected');
-  await guest.page.waitForFunction(() => window.__directlink.state.session.conn === 'connected');
+  try {
+    await host.page.getByTestId('peer-name').waitFor({ timeout: 30_000 });
+    await guest.page.getByTestId('peer-name').waitFor({ timeout: 30_000 });
+    await host.page.waitForFunction(() => window.__directlink.state.session.conn === 'connected');
+    await guest.page.waitForFunction(() => window.__directlink.state.session.conn === 'connected');
+  } catch (e) {
+    await dumpDiagnostics('pairing failed', host, guest);
+    throw e;
+  }
+  for (const d of [host, guest]) {
+    const sent = (await d.page.evaluate(() => window.__directlink.session.trace)).filter((l) => l.includes('hello sent')).length;
+    if (sent > 1) console.log(`[diag] ${d.name}: hello re-sent (${sent} sends) — lost first message recovered by the handshake retry`);
+  }
   return code;
 }
 

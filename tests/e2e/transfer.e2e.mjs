@@ -101,6 +101,54 @@ describe('DirectLink end-to-end (two browsers, real WebRTC)', () => {
     }
   });
 
+  it('completes the handshake when the first message on a new channel is lost', async () => {
+    // Reproduces a race seen in CI: the guest's first message (hello) never
+    // reached the side that created the channel. Here the host deterministically
+    // drops the first incoming message on its data channel.
+    const A = await launchDevice('A', signaling.url);
+    const B = await launchDevice('B', signaling.url);
+    await A.context.addInitScript(() => {
+      const orig = RTCPeerConnection.prototype.createDataChannel;
+      RTCPeerConnection.prototype.createDataChannel = function (...args) {
+        const ch = orig.apply(this, args);
+        let dropped = false;
+        const desc = Object.getOwnPropertyDescriptor(RTCDataChannel.prototype, 'onmessage');
+        Object.defineProperty(ch, 'onmessage', {
+          configurable: true,
+          get: () => desc.get.call(ch),
+          set: (fn) =>
+            desc.set.call(ch, (ev) => {
+              if (!dropped) {
+                dropped = true;
+                window.__droppedFirst = typeof ev.data === 'string' ? ev.data.slice(0, 40) : 'binary';
+                return;
+              }
+              fn(ev);
+            }),
+        });
+        return ch;
+      };
+    });
+    try {
+      await pairWithCode(A, B, web.url);
+      const dropped = await A.page.evaluate(() => window.__droppedFirst);
+      assert.match(dropped, /"type":"hello"/, 'the first message (hello) was dropped');
+      const trace = await A.page.evaluate(() => window.__directlink.session.trace);
+      assert.ok(trace.some((l) => l.includes('peer first hello')), 'host eventually received a hello');
+      // The link is fully usable afterwards: a message goes through.
+      await B.page.getByTestId('message-input').fill('depois da perda');
+      await B.page.getByTestId('send').click();
+      await A.page.getByTestId('accept').click();
+      const tid = await waitTransfer(A.page, (t) => t.direction === 'in' && t.status === 'completed', 30_000);
+      const st = await transferState(A.page, tid);
+      assert.equal(st.items[0].text, 'depois da perda');
+      report.push('[e2e] first message on a new channel dropped → hello retry recovered the handshake; message delivered');
+    } finally {
+      await A.close();
+      await B.close();
+    }
+  });
+
   it('pairs by invite link (QR content) and authenticates automatically with the secret', async () => {
     const A = await launchDevice('Host', signaling.url);
     const B = await launchDevice('Guest', signaling.url);
