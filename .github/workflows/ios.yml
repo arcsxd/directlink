@@ -1,0 +1,36 @@
+name: iOS build
+
+on:
+  push:
+    branches: [main]
+    paths: ['ios/**', 'frontend/**', 'shared/**', '.github/workflows/ios.yml']
+  pull_request:
+    paths: ['ios/**', 'frontend/**', 'shared/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build bundled web app
+        run: npm run build:ios
+        env:
+          VITE_SIGNALING_URL: ${{ vars.SIGNALING_URL }}
+      - run: brew install xcodegen
+      - name: Generate Xcode project
+        run: cd ios && xcodegen generate
+      - name: Unit tests on simulator (no signing)
+        run: |
+          cd ios
+          DEST=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print(next(v['udid'] for k in sorted(d,reverse=True) if 'iOS' in k for v in d[k] if 'iPhone' in v['name']))")
+          xcodebuild test -project DirectLink.xcodeproj -scheme DirectLink \
+            -destination "id=$DEST" CODE_SIGNING_ALLOWED=NO DL_APP_GROUP="" | xcpretty || exit ${PIPESTATUS[0]}
