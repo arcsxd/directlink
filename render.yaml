@@ -1,0 +1,17 @@
+# Render.com blueprint for the signaling server (free tier works for testing).
+services:
+  - type: web
+    name: directlink-signaling
+    runtime: docker
+    dockerfilePath: ./signaling/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: TRUST_PROXY
+        value: "true"
+      - key: TURN_URLS
+        sync: false
+      - key: TURN_SECRET
+        sync: false

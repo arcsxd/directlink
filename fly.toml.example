@@ -1,0 +1,21 @@
+# Fly.io: copy to fly.toml, set app name, then: fly deploy --dockerfile signaling/Dockerfile
+app = "directlink-signaling"
+primary_region = "gru"
+
+[build]
+  dockerfile = "signaling/Dockerfile"
+
+[env]
+  TRUST_PROXY = "true"
+
+[http_service]
+  internal_port = 8787
+  force_https = true
+  auto_stop_machines = "suspend"
+  auto_start_machines = true
+  min_machines_running = 0
+
+[[http_service.checks]]
+  path = "/health"
+  interval = "30s"
+  timeout = "3s"
