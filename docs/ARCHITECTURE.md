@@ -85,6 +85,16 @@ offset  tipo  campo
 | `resume-request` | receptor → emissor | após reconexão: offsets persistidos por item |
 | `ping` / `pong` / `bye` | ambos | keep-alive e encerramento |
 
+### Handshake (`hello`) e canal pronto
+
+Em raros casos (cerca de 1 em cada 30 pareamentos nos testes automatizados com Chromium), a primeira mensagem enviada logo após o canal abrir não chega ao lado que criou o canal. Por isso:
+
+1. Cada lado reenvia `hello` a cada 1 s (até 20 vezes) até receber o `hello` do par **naquele canal**.
+2. Receber um `hello` repetido significa que o par ainda não recebeu o nosso, então ele é respondido com outro `hello`.
+3. O motor de transferências só recebe o canal depois da troca dos dois `hello`. Mensagens de transferência que chegarem antes disso (por exemplo, o `resume-request` de um par que concluiu o handshake primeiro) ficam numa fila e são entregues na ordem, logo após o vínculo.
+
+O `Session` mantém em memória um registro curto de eventos de conexão (sem conteúdo), usado pelos testes E2E para diagnosticar falhas.
+
 ### Controle de fluxo
 
 1. **Buffer local**: o emissor só envia enquanto `bufferedAmount < 4 MB` e acorda com `bufferedamountlow` (limiar 1 MB), com verificação periódica de segurança.

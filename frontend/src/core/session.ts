@@ -136,7 +136,16 @@ export class Session extends Emitter<Events> {
   // -------------------------------------------------------------------------
   // State
 
+  /** Recent connection events (no payloads), kept in memory for diagnostics. */
+  readonly trace: string[] = [];
+  private seenKinds = new Set<string>();
+  private note(ev: string) {
+    this.trace.push(`${(performance.now() / 1000).toFixed(3)} ${ev}`);
+    if (this.trace.length > 80) this.trace.shift();
+  }
+
   private set(patch: Partial<SessionSnapshot>) {
+    if (patch.conn && patch.conn !== this.snap.conn) this.note(`conn ${this.snap.conn}→${patch.conn}`);
     this.snap = { ...this.snap, ...patch };
     this.changed(true);
   }
@@ -213,6 +222,7 @@ export class Session extends Emitter<Events> {
   }
 
   private async onServer(m: ServerSignal) {
+    if (m.t !== 'signal') this.note(`server ${m.t}`);
     switch (m.t) {
       case 'created':
         this.ice = [...m.ice, ...parseExtraIce(this.settings)];
@@ -278,15 +288,16 @@ export class Session extends Emitter<Events> {
     else if (this.link) this.gen++;
     const old = this.link;
     const link = new PeerLink(this.gen, isHost, this.ice, this.cert, DEFAULTS.bufferLow);
+    this.note(`createLink g${this.gen} ${isHost ? 'host' : 'guest'}`);
     this.link = link;
     old?.close();
-    this.attachedChannel = null;
-    this.transfers.setChannel(null);
+    this.detachChannel();
 
     link.on('signal', (data) => {
       if (link === this.link) this.signaling?.send({ t: 'signal', data });
     });
     link.on('state', (s) => {
+      this.note(`link g${link.gen} ${s}${link === this.link ? '' : ' (stale)'}`);
       if (link !== this.link) return;
       if (s === 'open') this.onLinkOpen(link);
       else if (s === 'disconnected') {
@@ -301,8 +312,14 @@ export class Session extends Emitter<Events> {
       this.lastSeen = Date.now();
       if (typeof d === 'string') {
         const msg = parsePeerMessage(d);
+        const kind = msg ? msg.type : 'invalid';
+        if (!this.seenKinds.has(kind)) {
+          this.seenKinds.add(kind);
+          this.note(`peer first ${kind}`);
+        }
         if (msg) this.onPeerMessage(msg);
-      } else this.transfers.handleBinary(d);
+      } else if (this.peerHelloChannel === link.channel) this.transfers.handleBinary(d);
+      else if (this.early.length < 512) this.early.push(d);
     });
     link.on('buffered-low', () => this.transfers.wake());
     if (isHost) await link.start();
@@ -310,6 +327,11 @@ export class Session extends Emitter<Events> {
 
   /** DataChannel currently attached to the transfer engine (null when detached). */
   private attachedChannel: RTCDataChannel | null = null;
+  /** Channel on which the peer's hello has been received. */
+  private peerHelloChannel: RTCDataChannel | null = null;
+  private helloTimer: ReturnType<typeof setInterval> | null = null;
+  /** Transfer traffic that arrived before our side of the handshake completed. */
+  private early: (PeerMessage | ArrayBuffer)[] = [];
 
   private onLinkOpen(link: PeerLink) {
     if (link.channel && link.channel === this.attachedChannel) {
@@ -317,11 +339,36 @@ export class Session extends Emitter<Events> {
       if (this.snap.conn === 'reconnecting') this.set({ conn: 'connected' });
       return;
     }
+    this.note(`attach g${link.gen}`);
     this.attachedChannel = link.channel;
     this.lostSince = null;
     this.restartAttempts = 0;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.lastSeen = Date.now();
+    // The very first message on a fresh channel can occasionally be lost on the
+    // side that created it (observed in Chromium), so the handshake is retried
+    // until the peer's hello arrives, and transfers only start once both hellos
+    // have been seen on this channel (resume requests included).
+    this.sendHello(link);
+    if (this.helloTimer) clearInterval(this.helloTimer);
+    let tries = 0;
+    this.helloTimer = setInterval(() => {
+      if (link !== this.link || this.peerHelloChannel === link.channel || ++tries > 20) {
+        if (this.helloTimer) clearInterval(this.helloTimer);
+        this.helloTimer = null;
+        return;
+      }
+      this.sendHello(link);
+    }, 1000);
+    this.startKeepalive();
+    void this.refreshRoute();
+  }
+
+  /** Both hellos exchanged on this channel: hand it to the transfer engine. */
+  private bindTransfers(link: PeerLink) {
+    this.peerHelloChannel = link.channel;
+    if (this.helloTimer) clearInterval(this.helloTimer);
+    this.helloTimer = null;
     const ch: Channel = {
       send: (d) => link.send(d),
       get bufferedAmount() {
@@ -332,10 +379,20 @@ export class Session extends Emitter<Events> {
       },
     };
     this.transfers.channelMaxMessage = link.maxMessageSize;
-    this.sendHello(link);
     this.transfers.setChannel(ch);
-    this.startKeepalive();
-    void this.refreshRoute();
+    for (const m of this.early.splice(0)) {
+      if (m instanceof ArrayBuffer) this.transfers.handleBinary(m);
+      else this.transfers.handleMessage(m);
+    }
+  }
+
+  private detachChannel() {
+    this.early.length = 0;
+    this.attachedChannel = null;
+    this.peerHelloChannel = null;
+    if (this.helloTimer) clearInterval(this.helloTimer);
+    this.helloTimer = null;
+    this.transfers.setChannel(null);
   }
 
   private sendHello(link: PeerLink) {
@@ -350,7 +407,8 @@ export class Session extends Emitter<Events> {
       proof,
       maxChunk: DEFAULTS.maxChunkSize,
     };
-    link.send(JSON.stringify(hello));
+    const ok = link.send(JSON.stringify(hello));
+    this.note(`hello sent g${link.gen} ${ok ? 'ok' : `FAILED (channel ${link.channel?.readyState})`}`);
   }
 
   private onPeerMessage(msg: PeerMessage) {
@@ -372,6 +430,12 @@ export class Session extends Emitter<Events> {
           this.link?.close();
           return;
         }
+        if (this.peerHelloChannel === link.channel) {
+          // Peer is still retrying: it has not received our hello yet.
+          this.sendHello(link);
+          return;
+        }
+        this.bindTransfers(link);
         if (this.snap.conn !== 'connected') haptic('success');
         this.set({ conn: 'connected', error: undefined, errorCode: undefined, peer: { name: msg.name || 'Dispositivo', platform: msg.platform, verification, sas } });
         return;
@@ -385,7 +449,8 @@ export class Session extends Emitter<Events> {
         this.close('O outro dispositivo encerrou a conexão.');
         return;
       default:
-        this.transfers.handleMessage(msg);
+        if (this.link && this.peerHelloChannel === this.link.channel) this.transfers.handleMessage(msg);
+        else if (this.early.length < 512) this.early.push(msg); // peer bound first; replay once our handshake completes
     }
   }
 
@@ -409,8 +474,7 @@ export class Session extends Emitter<Events> {
 
   private onLinkLost() {
     if (this.disposed || this.snap.conn === 'closed' || this.snap.conn === 'error') return;
-    this.attachedChannel = null;
-    this.transfers.setChannel(null);
+    this.detachChannel();
     if (this.lostSince === null) this.lostSince = Date.now();
     this.set({ conn: 'reconnecting' });
     this.recover();
@@ -506,11 +570,10 @@ export class Session extends Emitter<Events> {
   private resetPeer() {
     this.link?.close();
     this.link = null;
-    this.attachedChannel = null;
+    this.detachChannel();
     this.gen = 0;
     this.lostSince = null;
     this.restartAttempts = 0;
-    this.transfers.setChannel(null);
     for (const t of [this.reconnectTimer, this.disconnectTimer]) if (t) clearTimeout(t);
     if (this.keepaliveTimer) clearInterval(this.keepaliveTimer);
     if (this.routeTimer) clearInterval(this.routeTimer);
