@@ -1,0 +1,20 @@
+// Shared configuration. Override locally in Config/Local.xcconfig (git-ignored).
+APP_DISPLAY_NAME = DirectLink
+MARKETING_VERSION = 0.1.0
+CURRENT_PROJECT_VERSION = 1
+
+// Reverse-DNS prefix for bundle identifiers. CHANGE to your own (e.g. com.suaempresa).
+BUNDLE_ID_PREFIX = app.directlink.dev
+
+// Your Apple Developer Team ID (needed to run on a device). Set in Local.xcconfig.
+DEVELOPMENT_TEAM =
+
+// App Group shared between the app and the Share Extension.
+DL_APP_GROUP = group.$(BUNDLE_ID_PREFIX).directlink
+
+// Web content: "bundled" (frontend copied into the app, works offline — recommended)
+// or "remote" (loads DL_REMOTE_URL, e.g. your GitHub Pages deployment).
+DL_WEB_MODE = bundled
+DL_REMOTE_URL = https:/$()/example.github.io/directlink/
+
+#include? "Local.xcconfig"

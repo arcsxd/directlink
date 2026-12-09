@@ -1,0 +1,6 @@
+// Copy to Local.xcconfig (git-ignored) and fill in.
+DEVELOPMENT_TEAM = ABCDE12345
+BUNDLE_ID_PREFIX = com.seudominio
+// Load the Vite dev server from your Mac while developing (same Wi-Fi):
+// DL_WEB_MODE = remote
+// DL_REMOTE_URL = http:/$()/192.168.0.10:5173/
