@@ -23,6 +23,12 @@ export interface ServerConfig {
   turnUsername?: string;
   turnCredential?: string;
   turnTtlSec: number;
+  /** Cloudflare Realtime TURN key (credentials are minted by Cloudflare's API). */
+  cloudflareTurnKeyId?: string;
+  cloudflareTurnApiToken?: string;
+  /** Metered.ca TURN: app subdomain (<app>.metered.live) and API key. */
+  meteredApp?: string;
+  meteredApiKey?: string;
 }
 
 const int = (v: string | undefined, d: number) => {
@@ -56,5 +62,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     turnUsername: env.TURN_USERNAME || undefined,
     turnCredential: env.TURN_CREDENTIAL || undefined,
     turnTtlSec: int(env.TURN_TTL_SECONDS, 6 * 3600),
+    cloudflareTurnKeyId: env.CLOUDFLARE_TURN_KEY_ID || undefined,
+    cloudflareTurnApiToken: env.CLOUDFLARE_TURN_API_TOKEN || undefined,
+    meteredApp: env.METERED_APP || undefined,
+    meteredApiKey: env.METERED_API_KEY || undefined,
   };
 }

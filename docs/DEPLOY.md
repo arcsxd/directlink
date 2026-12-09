@@ -57,7 +57,20 @@ fly deploy
 
 Os dois aparelhos de uma sala precisam falar com o **mesmo processo**. Rode uma instância (suporta milhares de salas simultâneas, pois só repassa mensagens pequenas) ou use afinidade de sessão. Saúde: `GET /health`.
 
-## 3. TURN (coturn)
+## 3. TURN gerenciado (recomendado — sem servidor próprio)
+
+Entre redes diferentes (principalmente 4G/5G, que usa NAT de operadora) a conexão direta costuma ser bloqueada e só funciona com um **retransmissor TURN**. O servidor de sinalização busca credenciais temporárias de um provedor; a chave fica só nas variáveis de ambiente do Render.
+
+**Cloudflare Realtime TURN** (cota gratuita de 1.000 GB/mês):
+1. Crie uma conta gratuita em dash.cloudflare.com → *Realtime* → *TURN Server* → *Create* (dê um nome).
+2. Copie o **Turn Token ID** e o **API Token** exibidos.
+3. No Render → serviço → *Environment*: adicione `CLOUDFLARE_TURN_KEY_ID` e `CLOUDFLARE_TURN_API_TOKEN` e salve (o serviço reinicia).
+
+**Alternativa — Metered (Open Relay)** (cota gratuita menor): crie a conta em metered.ca, crie um app e defina `METERED_APP` (o subdomínio de `<app>.metered.live`) e `METERED_API_KEY`.
+
+Verificação: abra `https://<servico>.onrender.com/health` — o campo `relay` deve mostrar `cloudflare` (ou `metered`). `none` significa sem TURN; `(pending)` significa que a busca de credenciais falhou (veja os logs do Render). Na sessão, o selo **Via TURN** aparece quando o caminho direto não for possível.
+
+## 3b. TURN próprio (coturn)
 
 ```bash
 sudo apt install coturn

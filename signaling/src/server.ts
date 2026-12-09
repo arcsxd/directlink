@@ -3,6 +3,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { parseClientSignal, type ServerSignal } from '@directlink/shared';
 import type { ServerConfig } from './config.ts';
 import { buildIceServers } from './ice.ts';
+import { ManagedTurn } from './managedTurn.ts';
 import { RateLimiter } from './rateLimit.ts';
 import { RoomManager, type Conn } from './rooms.ts';
 
@@ -28,13 +29,16 @@ function clientIp(req: IncomingMessage, trustProxy: boolean): string {
 }
 
 export function createSignalingServer(cfg: ServerConfig, log: (...a: unknown[]) => void = console.log): SignalingServer {
+  const turn = new ManagedTurn(cfg, log);
+  turn.start();
+  const staticTurn = cfg.turnUrls.length > 0 && !!(cfg.turnSecret || (cfg.turnUsername && cfg.turnCredential));
   const rooms = new RoomManager({
     codeLength: cfg.codeLength,
     codeTtlMs: cfg.codeTtlMs,
     resumeGraceMs: cfg.resumeGraceMs,
     maxRoomAgeMs: cfg.maxRoomAgeMs,
     maxRooms: cfg.maxRooms,
-    iceServers: () => buildIceServers(cfg),
+    iceServers: () => [...buildIceServers(cfg), ...turn.current],
   });
   const createLimiter = new RateLimiter(cfg.createLimit.max, cfg.createLimit.windowMs);
   // Remembered devices re-meet on every app launch / reconnection: generous but bounded.
@@ -46,7 +50,9 @@ export function createSignalingServer(cfg: ServerConfig, log: (...a: unknown[]) 
     const cors = { 'access-control-allow-origin': '*', 'cache-control': 'no-store' };
     if (req.url === '/health' || req.url === '/healthz') {
       res.writeHead(200, { 'content-type': 'application/json', ...cors });
-      res.end(JSON.stringify({ ok: true, rooms: rooms.size }));
+      // `relay` tells whether clients get a TURN relay (needed across most mobile networks); no secrets here.
+      const relay = staticTurn ? 'static' : turn.provider ? (turn.current.length ? turn.provider : `${turn.provider} (pending)`) : 'none';
+      res.end(JSON.stringify({ ok: true, rooms: rooms.size, relay }));
       return;
     }
     res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', ...cors });
@@ -179,6 +185,7 @@ export function createSignalingServer(cfg: ServerConfig, log: (...a: unknown[]) 
     close: () =>
       new Promise((resolve) => {
         clearInterval(timer);
+        turn.stop();
         for (const ws of wss.clients) ws.terminate();
         wss.close();
         http.close(() => resolve());

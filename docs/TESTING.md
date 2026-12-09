@@ -21,6 +21,8 @@ Nada é simulado na conexão: sobem o **servidor de sinalização real** (proces
 | Abertura com API de armazenamento que nunca responde (modo Tela de Início simulado) | App aparece em < 3 s com OPFS desativado; nunca tela vazia |
 | Aparelho lembrado: fechar e reabrir o app de um lado; depois fechar os dois e reabrir | Reconecta **sem código** (sala `meet`), estado verificado, conversa anterior visível e nova mensagem nos dois sentidos |
 | Aceite automático + notificação em segundo plano | Texto e PDF recebidos sem toque (SHA-256 confere); com a página oculta, o app chama a API de notificação com o nome do remetente e o conteúdo; em primeiro plano, nenhuma notificação. (O banner do sistema em si não é observável no navegador headless.) |
+| Só candidatos retransmitidos (simula redes que bloqueiam caminho direto), **sem** TURN | Os dois lados mostram em ~40 s a explicação "precisa de um retransmissor TURN" em vez de ficar carregando |
+| Só candidatos retransmitidos, **com coturn real** local | Conecta pela rota `relay` ("Via TURN"), texto + PDF entregues, SHA-256 confere |
 | Resposta no sentido inverso | Texto recebido e exibido |
 | Recusa | Emissor vê "recusado" |
 | Pausa pelo receptor | Emissor para de enviar (bytes enviados não mudam) e retoma |

@@ -57,7 +57,8 @@ export class SignalingClient extends Emitter<Events> {
           ws.close();
           reject(new Error('Tempo esgotado ao conectar ao servidor de sinalização.'));
         }
-      }, 10_000);
+        // A free-tier host (e.g. Render) sleeps when idle and takes up to ~1 min to wake.
+      }, 75_000);
       ws.onopen = () => {
         clearTimeout(timeout);
         this.attempts = 0;

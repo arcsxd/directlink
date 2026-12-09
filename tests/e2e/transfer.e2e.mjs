@@ -12,7 +12,9 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { basename, join } from 'node:path';
-import { statSync, rmSync, readFileSync } from 'node:fs';
+import { statSync, rmSync, readFileSync, existsSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { dumpDiagnostics, launchDevice, pairWithCode, receivedSha256, root, serveStatic, startSignaling, transferState, waitTransfer } from './helpers.mjs';
 import { fixturesDir, makeBigFile, makeFixtures, sha256File } from './fixtures.mjs';
 
@@ -284,6 +286,90 @@ describe('DirectLink end-to-end (two browsers, real WebRTC)', () => {
     } finally {
       await A.close();
       await B.close();
+    }
+  });
+
+  // Both browsers may only use relayed candidates: what happens between two
+  // networks that block direct paths (e.g. carrier-grade NAT on 4G/5G).
+  const relayOnly = (dev) =>
+    dev.context.addInitScript(() => {
+      const R = window.RTCPeerConnection;
+      window.RTCPeerConnection = class extends R {
+        constructor(cfg, ...rest) {
+          super({ ...(cfg ?? {}), iceTransportPolicy: 'relay' }, ...rest);
+        }
+      };
+    });
+
+  it('without a TURN relay, blocked networks end with a clear explanation instead of hanging', { timeout: 120_000 }, async () => {
+    const A = await launchDevice('A', signaling.url);
+    const B = await launchDevice('B', signaling.url);
+    try {
+      await relayOnly(A);
+      await relayOnly(B);
+      await A.page.goto(web.url);
+      await B.page.goto(web.url);
+      await A.page.getByTestId('btn-receive').click();
+      const code = await A.page.getByTestId('pair-code').getAttribute('data-code', { timeout: 15_000 });
+      await B.page.getByTestId('btn-send').click();
+      await B.page.getByTestId('tab-join').click();
+      await B.page.getByTestId('code-input').fill(code);
+      const t0 = Date.now();
+      await B.page.getByTestId('join').click();
+      for (const d of [A, B]) {
+        const err = d.page.getByTestId('pair-error');
+        await err.waitFor({ timeout: 90_000 });
+        assert.equal(await err.getAttribute('data-code'), 'unreachable');
+        assert.match(await err.innerText(), /TURN/);
+      }
+      report.push(`[e2e] relay-only without TURN: both sides explain the failure after ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+    } catch (e) {
+      await dumpDiagnostics('no-turn', A, B);
+      throw e;
+    } finally {
+      await A.close();
+      await B.close();
+    }
+  });
+
+  const turnBin = ['/usr/bin/turnserver', '/usr/local/bin/turnserver'].find((p) => existsSync(p));
+  it('connects and transfers through a real TURN relay (coturn) when direct paths are blocked', { timeout: 180_000, skip: turnBin ? false : 'coturn (turnserver) not installed' }, async () => {
+    const secret = randomBytes(16).toString('hex');
+    const port = 34000 + Math.floor(Math.random() * 1000);
+    const turn = spawn(turnBin, [
+      '-n', '--listening-ip=127.0.0.1', '--relay-ip=127.0.0.1', `--listening-port=${port}`,
+      '--use-auth-secret', `--static-auth-secret=${secret}`, '--realm=directlink.test',
+      '-v', '--allow-loopback-peers', '--no-tls', '--no-dtls', '--no-cli', '--log-file=stdout', '--simple-log',
+      '--min-port=49152', '--max-port=49400',
+    ], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let turnLog = '';
+    turn.stdout.on('data', (d) => (turnLog += d));
+    turn.stderr.on('data', (d) => (turnLog += d));
+    await new Promise((r) => setTimeout(r, 1000));
+    const sig = await startSignaling({ TURN_URLS: `turn:127.0.0.1:${port}?transport=udp,turn:127.0.0.1:${port}?transport=tcp`, TURN_SECRET: secret });
+    const A = await launchDevice('A', sig.url, { autoAccept: true });
+    const B = await launchDevice('B', sig.url);
+    try {
+      await relayOnly(A);
+      await relayOnly(B);
+      await pairWithCode(A, B, web.url);
+      await A.page.waitForFunction(() => window.__directlink.state.session.route === 'relay', null, { timeout: 15_000 });
+      const hash = await sha256File(files.pdf);
+      await sendFiles(B.page, [files.pdf], 'Pelo TURN');
+      const tid = await waitTransfer(A.page, (t) => t.direction === 'in' && t.status === 'completed', 60_000);
+      const st = await transferState(A.page, tid);
+      assert.ok(st.items.some((i) => i.sha256 === hash), JSON.stringify(st.items));
+      assert.ok(/alloc/i.test(turnLog), 'coturn should have served allocations');
+      report.push('[e2e] relay-only with coturn: connected via TURN (route "relay"), text + PDF delivered, SHA-256 OK');
+    } catch (e) {
+      console.log(turnLog.split('\n').slice(-30).join('\n'));
+      await dumpDiagnostics('turn', A, B);
+      throw e;
+    } finally {
+      await A.close();
+      await B.close();
+      sig.stop();
+      turn.kill('SIGTERM');
     }
   });
 

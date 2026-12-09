@@ -14,5 +14,7 @@ services:
         sync: false
       - key: TRUST_PROXY
         value: "true"
-      # Optional TURN relay (coturn): add TURN_URLS and TURN_SECRET later in the
-      # service's Environment tab. See docs/DEPLOY.md.
+      # TURN relay (needed across most mobile networks). Easiest: a hosted one —
+      # set CLOUDFLARE_TURN_KEY_ID + CLOUDFLARE_TURN_API_TOKEN (or METERED_APP +
+      # METERED_API_KEY) in the service's Environment tab. Own coturn: TURN_URLS
+      # + TURN_SECRET. Secrets live only in Render, never in this file. See docs/DEPLOY.md.

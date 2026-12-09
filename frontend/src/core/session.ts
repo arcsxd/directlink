@@ -36,7 +36,9 @@ export interface SessionSnapshot {
   codeExpiresAt?: number;
   inviteUrl?: string;
   error?: string;
-  errorCode?: SignalErrorCode | 'auth_failed' | 'lost' | 'server';
+  errorCode?: SignalErrorCode | 'auth_failed' | 'lost' | 'server' | 'unreachable';
+  /** The signaling server is taking long to answer (probably waking up). */
+  serverSlow?: boolean;
   peer?: PeerInfo;
   /** Remembered device this session is waiting for / reconnecting to (no code). */
   meeting?: { device: string; name: string };
@@ -91,6 +93,10 @@ export class Session extends Emitter<Events> {
   private wakeLock: { release(): Promise<void> } | null = null;
   private awake = false;
   private linger = false;
+  /** The current pairing produced an open DataChannel at least once. */
+  private everOpened = false;
+  private firstTries = 0;
+  private firstTimer: ReturnType<typeof setTimeout> | null = null;
   private unsubs: (() => void)[] = [];
   /** Remembered device this session belongs to (reconnects to it automatically). */
   private meetTarget: KnownPeer | null = null;
@@ -204,8 +210,16 @@ export class Session extends Emitter<Events> {
       if (sig !== this.signaling) return;
       void this.onServer(m);
     });
-    this.set({ conn: 'connecting-server', error: undefined, errorCode: undefined });
-    await sig.connect();
+    this.set({ conn: 'connecting-server', error: undefined, errorCode: undefined, serverSlow: false });
+    const slow = setTimeout(() => {
+      if (sig === this.signaling && this.snap.signaling !== 'open') this.set({ serverSlow: true });
+    }, 4000);
+    try {
+      await sig.connect();
+    } finally {
+      clearTimeout(slow);
+      if (this.snap.serverSlow) this.set({ serverSlow: false });
+    }
     return sig;
   }
 
@@ -420,8 +434,10 @@ export class Session extends Emitter<Events> {
         this.disconnectTimer = setTimeout(() => {
           if (link === this.link && link.state === 'disconnected') this.onLinkLost();
         }, 4000);
-      } else if (s === 'failed' || s === 'closed') this.onLinkLost();
+      } else if (s === 'failed' && !this.everOpened) this.onFirstConnectFailed();
+      else if (s === 'failed' || s === 'closed') this.onLinkLost();
     });
+    if (!this.everOpened) this.armFirstConnect(link);
     link.on('message', (d) => {
       if (link !== this.link) return;
       this.lastSeen = Date.now();
@@ -449,6 +465,8 @@ export class Session extends Emitter<Events> {
   private early: (PeerMessage | ArrayBuffer)[] = [];
 
   private onLinkOpen(link: PeerLink) {
+    this.everOpened = true;
+    if (this.firstTimer) clearTimeout(this.firstTimer);
     if (link.channel && link.channel === this.attachedChannel) {
       // ICE recovered on its own; SCTP never broke, nothing to resume.
       if (this.snap.conn === 'reconnecting') this.set({ conn: 'connected' });
@@ -667,6 +685,38 @@ export class Session extends Emitter<Events> {
     this.routeTimer = setInterval(() => void this.refreshRoute(), 10_000);
   }
 
+  private get hasRelay(): boolean {
+    return this.ice.some((sv) => (Array.isArray(sv.urls) ? sv.urls : [sv.urls]).some((u) => /^turns?:/i.test(u)));
+  }
+
+  /** First connection of a pairing: give ICE (incl. TURN over TCP/TLS) a bounded time. */
+  private armFirstConnect(link: PeerLink) {
+    if (this.firstTimer) clearTimeout(this.firstTimer);
+    this.firstTimer = setTimeout(() => {
+      if (link === this.link && !this.everOpened && !link.isOpen) this.onFirstConnectFailed();
+    }, this.hasRelay ? 30_000 : 20_000);
+  }
+
+  /** The devices never managed to connect: retry once with a fresh PeerConnection, then explain. */
+  private onFirstConnectFailed() {
+    if (this.disposed || this.everOpened || this.snap.conn === 'error' || this.snap.conn === 'closed') return;
+    this.firstTries++;
+    this.note(`first connect failed (try ${this.firstTries}, relay ${this.hasRelay})`);
+    if (this.firstTries < 2) {
+      // The host drives the retry; the guest follows the new offer.
+      if (this.role === 'host') void this.createLink();
+      return;
+    }
+    if (this.firstTimer) clearTimeout(this.firstTimer);
+    this.link?.close();
+    this.fail(
+      'unreachable',
+      this.hasRelay
+        ? 'Não foi possível conectar os aparelhos, nem pelo servidor de retransmissão. Confira se os dois estão com internet e tente de novo.'
+        : 'Os aparelhos estão em redes que bloqueiam a conexão direta (comum no 4G/5G). Para funcionar entre redes diferentes, o servidor precisa de um retransmissor TURN configurado.',
+    );
+  }
+
   private async refreshRoute() {
     const r = (await this.link?.route()) ?? 'unknown';
     if (r !== this.snap.route) this.set({ route: r });
@@ -821,6 +871,10 @@ export class Session extends Emitter<Events> {
     this.link = null;
     old?.close();
     this.detachChannel();
+    this.everOpened = false;
+    this.firstTries = 0;
+    if (this.firstTimer) clearTimeout(this.firstTimer);
+    this.firstTimer = null;
     this.gen = 0;
     this.lostSince = null;
     this.restartAttempts = 0;

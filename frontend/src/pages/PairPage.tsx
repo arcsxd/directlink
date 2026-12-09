@@ -39,8 +39,14 @@ function ShowCode() {
     return (
       <Card className="mt-4 p-6 text-center">
         <IconAlert className="mx-auto text-bad" size={30} />
-        <p className="mt-3 font-semibold">{s.error ?? 'Conexão encerrada.'}</p>
-        <p className="mt-1 text-[14px] text-ink-2">Verifique o servidor de sinalização nos Ajustes se o problema persistir.</p>
+        <p className="mt-3 font-semibold" data-testid="pair-error" data-code={s.errorCode}>
+          {s.error ?? 'Conexão encerrada.'}
+        </p>
+        <p className="mt-1 text-[14px] text-ink-2">
+          {s.errorCode === 'unreachable'
+            ? 'Enquanto isso, funciona com os dois aparelhos na mesma rede Wi-Fi.'
+            : 'Verifique a internet e tente de novo. Se o servidor estava dormindo, a próxima tentativa costuma ser rápida.'}
+        </p>
         <Button className="mt-4" variant="primary" onClick={() => void store.session.host()} data-testid="regenerate">
           Gerar novo código
         </Button>
@@ -137,7 +143,11 @@ function JoinCode() {
           placeholder="000 000"
           className="mt-2 w-full rounded-2xl bg-surface-2 px-4 py-3 text-center font-mono text-[34px] font-bold tracking-[0.15em] tabular-nums outline-none placeholder:text-ink-3/50 focus:ring-2 focus:ring-accent"
         />
-        {s.role === 'guest' && s.conn === 'error' && <p className="mt-3 text-center text-[14px] text-bad">{s.error}</p>}
+        {s.role === 'guest' && s.conn === 'error' && (
+          <p className="mt-3 text-center text-[14px] text-bad" data-testid="pair-error" data-code={s.errorCode}>
+            {s.error}
+          </p>
+        )}
         <Button className="mt-4 w-full" size="lg" variant="primary" onClick={submit} disabled={code.length < 6} data-testid="join">
           Conectar
         </Button>
@@ -151,6 +161,17 @@ function JoinCode() {
         </Button>
       </div>
       {scanning && <QRScanner onResult={onScan} onClose={() => setScanning(false)} />}
+    </div>
+  );
+}
+
+function ServerWaking() {
+  const slow = useApp((st) => !!st.session.serverSlow);
+  if (!slow) return null;
+  return (
+    <div className="mb-4 flex items-start gap-2 rounded-2xl bg-warn/15 px-4 py-3 text-[13px]" data-testid="server-waking">
+      <span className="mt-1.5 h-2 w-2 shrink-0 animate-pulse rounded-full bg-warn" />
+      <span>Acordando o servidor de conexão… quando fica um tempo sem uso, ele leva até 1 minuto para responder.</span>
     </div>
   );
 }
@@ -174,6 +195,7 @@ export function PairPage() {
             ? 'No outro aparelho, abra o DirectLink e escaneie este QR Code (ou digite o código).'
             : 'Digite o código ou escaneie o QR Code mostrado no outro aparelho.'}
         </p>
+        <ServerWaking />
         <Segmented
           value={mode}
           onChange={(m) => store.setPairMode(m)}

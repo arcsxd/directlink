@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { parseInvite } from '@directlink/shared';
 import { Session, type SessionSnapshot } from '../core/session.ts';
-import { loadSettings, saveSettings, type Settings } from '../core/settings.ts';
+import { effectiveSignalingUrl, loadSettings, saveSettings, type Settings } from '../core/settings.ts';
 import { detectCapabilities, type Capabilities } from '../core/platform.ts';
 import type { FileSource } from '../core/files.ts';
 import { isNativeApp, onNative } from '../native/bridge.ts';
@@ -70,6 +70,10 @@ class AppStore {
   async init() {
     if (this.initStarted) return; // React StrictMode runs effects twice in development
     this.initStarted = true;
+    wakeServer(this.state.settings);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') wakeServer(this.state.settings);
+    });
     const watchdog = setTimeout(() => {
       if (!this.state.ready) this.set({ ready: true, fatal: 'A inicialização demorou demais. Feche e abra o app de novo; se continuar, abra o endereço no Safari.' });
     }, 10_000);
@@ -264,4 +268,20 @@ if (typeof window !== 'undefined') {
 
 export function useApp<T>(selector: (s: AppState) => T): T {
   return useSyncExternalStore(store.subscribe, () => selector(store.getState()));
+}
+
+/**
+ * Free hosting tiers put the signaling server to sleep when idle. A cheap HTTP
+ * request as soon as the app opens starts waking it while the user is still
+ * choosing what to do, so pairing does not wait the full cold start.
+ */
+function wakeServer(settings: Settings) {
+  try {
+    const url = new URL(effectiveSignalingUrl(settings));
+    url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:';
+    url.pathname = '/health';
+    void fetch(url, { mode: 'no-cors', cache: 'no-store' }).catch(() => {});
+  } catch {
+    /* invalid URL: the connection attempt will report it */
+  }
 }
