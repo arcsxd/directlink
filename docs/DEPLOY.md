@@ -42,7 +42,7 @@ signaling.seudominio.com {
 
 ### Render
 
-`render.yaml` está na raiz: *New › Blueprint* → selecione o repositório → preencha `ALLOWED_ORIGINS`, `TURN_URLS`, `TURN_SECRET`. A URL será `wss://<servico>.onrender.com`. (No plano gratuito o serviço "dorme" sem uso; a primeira conexão pode demorar.)
+`render.yaml` está na raiz (plano gratuito): *New › Blueprint* → selecione o repositório → preencha `ALLOWED_ORIGINS` (ex.: `https://<usuario>.github.io`). `TURN_URLS`/`TURN_SECRET` são opcionais e entram depois, na aba *Environment* do serviço. A URL será `wss://<servico>.onrender.com`. (No plano gratuito o serviço "dorme" sem uso; a primeira conexão pode demorar.)
 
 ### Fly.io
 

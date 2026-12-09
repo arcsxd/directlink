@@ -1,17 +1,18 @@
-# Render.com blueprint for the signaling server (free tier works for testing).
+# Render.com blueprint for the signaling server (free plan works for testing).
+# The free plan sleeps when idle; the first connection after that can take ~1 min.
 services:
   - type: web
     name: directlink-signaling
     runtime: docker
+    plan: free
     dockerfilePath: ./signaling/Dockerfile
     dockerContext: .
     healthCheckPath: /health
     envVars:
+      # Origin of the web app, e.g. https://<user>.github.io (no path, no trailing slash)
       - key: ALLOWED_ORIGINS
         sync: false
       - key: TRUST_PROXY
         value: "true"
-      - key: TURN_URLS
-        sync: false
-      - key: TURN_SECRET
-        sync: false
+      # Optional TURN relay (coturn): add TURN_URLS and TURN_SECRET later in the
+      # service's Environment tab. See docs/DEPLOY.md.
