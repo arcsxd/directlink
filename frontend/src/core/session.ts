@@ -9,6 +9,7 @@ import { PeerLink, generateCertificate, type Route } from './peer.ts';
 import { checkProof, computeSas, makeProof, newInviteSecret, type Role } from './auth.ts';
 import { TransferManager, isFinal, type Channel, type OutgoingItem, type Transfer } from './transfer.ts';
 import { recordTransfer } from './history.ts';
+import { deviceId, getPeer, meetKey, newPairSecret, savePeer, secretTag, touchPeer, type KnownPeer } from './devices.ts';
 import { detectPlatform, type Capabilities } from './platform.ts';
 import { clampChunk, effectiveSignalingUrl, defaultSignalingUrl, parseExtraIce, type Settings } from './settings.ts';
 import { callNative, isNativeApp, onNative, haptic } from '../native/bridge.ts';
@@ -20,6 +21,8 @@ export interface PeerInfo {
   platform: Platform;
   verification: 'verified' | 'unverified' | 'failed';
   sas: { emoji: string[]; digits: string } | null;
+  /** The other installation's stable id (absent on old versions). */
+  device?: string;
 }
 
 export interface SessionSnapshot {
@@ -32,6 +35,8 @@ export interface SessionSnapshot {
   error?: string;
   errorCode?: SignalErrorCode | 'auth_failed' | 'lost' | 'server';
   peer?: PeerInfo;
+  /** Remembered device this session is waiting for / reconnecting to (no code). */
+  meeting?: { device: string; name: string };
   route: Route;
   transfers: Transfer[];
 }
@@ -83,6 +88,18 @@ export class Session extends Emitter<Events> {
   private wakeLock: { release(): Promise<void> } | null = null;
   private awake = false;
   private unsubs: (() => void)[] = [];
+  /** Remembered device this session belongs to (reconnects to it automatically). */
+  private meetTarget: KnownPeer | null = null;
+  /** False after the user disconnects on purpose (until they reconnect or reopen the app). */
+  private autoMeet = true;
+  private meetTimer: ReturnType<typeof setTimeout> | null = null;
+  private meetWatchdog: ReturnType<typeof setTimeout> | null = null;
+  private meetSeq = 0;
+  private peerDevice: string | null = null;
+  private peerTag: string | null | undefined = undefined;
+  private pendingSecret: string | null = null;
+  /** The server told us the other device left the room (its app closed or lost signaling). */
+  private peerAway = false;
 
   constructor(
     private settings: Settings,
@@ -103,7 +120,7 @@ export class Session extends Emitter<Events> {
       this.emit('request', t);
     });
     this.transfers.on('finished', (t) => {
-      recordTransfer(t, this.snap.peer?.name ?? 'Dispositivo');
+      recordTransfer(t, this.snap.peer?.name ?? 'Dispositivo', this.peerDevice ?? undefined);
       if (t.status === 'completed') haptic('success');
       else if (t.status === 'failed') haptic('error');
       this.emit('finished', t);
@@ -190,7 +207,8 @@ export class Session extends Emitter<Events> {
     this.resetPeer();
     this.role = 'host';
     this.secret = newInviteSecret();
-    this.set({ role: 'host', code: undefined, inviteUrl: undefined, peer: undefined });
+    this.meetTarget = null;
+    this.set({ role: 'host', code: undefined, inviteUrl: undefined, peer: undefined, meeting: undefined });
     try {
       const sig = await this.openSignaling();
       sig.send({ t: 'create' });
@@ -204,13 +222,77 @@ export class Session extends Emitter<Events> {
     this.resetPeer();
     this.role = 'guest';
     this.secret = secret ?? null;
-    this.set({ role: 'guest', code, inviteUrl: undefined, peer: undefined });
+    this.meetTarget = null;
+    this.set({ role: 'guest', code, inviteUrl: undefined, peer: undefined, meeting: undefined });
     try {
       const sig = await this.openSignaling();
       sig.send({ t: 'join', code });
     } catch (e) {
       this.fail('server', (e as Error).message);
     }
+  }
+
+  /**
+   * Waits for / connects to a remembered device: both sides call this and the
+   * server pairs them by a key derived from their shared secret. The secret
+   * also authenticates the connection (like an invite link).
+   */
+  async meet(peer: KnownPeer): Promise<void> {
+    if (this.disposed) return;
+    this.autoMeet = true;
+    if (this.meetTimer) clearTimeout(this.meetTimer);
+    this.meetTimer = null;
+    this.resetPeer();
+    this.role = null;
+    this.secret = peer.secret;
+    this.meetTarget = peer;
+    this.set({ role: null, code: undefined, inviteUrl: undefined, peer: undefined, meeting: { device: peer.device, name: peer.name }, route: 'unknown' });
+    this.note(`meet ${peer.device.slice(0, 6)}`);
+    const seq = ++this.meetSeq;
+    try {
+      const sig = await this.openSignaling();
+      if (seq !== this.meetSeq) return;
+      sig.send({ t: 'meet', key: meetKey(peer.secret) });
+    } catch (e) {
+      if (seq !== this.meetSeq) return; // superseded by a newer attempt
+      this.fail('server', (e as Error).message);
+      this.scheduleMeet(15_000);
+    }
+  }
+
+  /** Device this session is bound to, if it is a remembered one. */
+  get rememberedDevice(): string | null {
+    return this.meetTarget?.device ?? null;
+  }
+
+  /** Re-enters the rendezvous for the remembered device, if any. Returns true if it will. */
+  private fallbackToMeet(delayMs = 400): boolean {
+    const target = this.meetTarget ? (getPeer(this.meetTarget.device) ?? null) : null;
+    if (!target || !this.autoMeet || this.disposed) return false;
+    this.meetTarget = target;
+    this.scheduleMeet(delayMs);
+    return true;
+  }
+
+  private scheduleMeet(delayMs: number) {
+    if (this.meetTimer) clearTimeout(this.meetTimer);
+    this.meetTimer = setTimeout(() => {
+      this.meetTimer = null;
+      const target = this.meetTarget;
+      // The data channel can still read "open" for a while after the path died:
+      // trust the session state instead.
+      if (target && this.autoMeet && this.snap.conn !== 'connected') void this.meet(target);
+    }, delayMs);
+  }
+
+  /** If a remembered-device connection does not come up, start the rendezvous over. */
+  private armMeetWatchdog() {
+    if (!this.meetTarget) return;
+    if (this.meetWatchdog) clearTimeout(this.meetWatchdog);
+    this.meetWatchdog = setTimeout(() => {
+      this.meetWatchdog = null;
+      if (this.snap.conn !== 'connected') this.fallbackToMeet(0);
+    }, 20_000);
   }
 
   private inviteUrl(code: string): string {
@@ -228,30 +310,56 @@ export class Session extends Emitter<Events> {
         this.ice = [...m.ice, ...parseExtraIce(this.settings)];
         this.set({ conn: 'waiting-peer', code: m.code, codeExpiresAt: m.expiresAt, inviteUrl: this.inviteUrl(m.code) });
         return;
+      case 'waiting':
+        this.ice = [...m.ice, ...parseExtraIce(this.settings)];
+        this.role = 'host';
+        this.set({ conn: 'waiting-peer', role: 'host' });
+        return;
       case 'joined':
         this.ice = [...m.ice, ...parseExtraIce(this.settings)];
-        this.set({ conn: 'connecting' });
+        this.role = 'guest';
+        this.set({ conn: 'connecting', role: 'guest' });
+        this.armMeetWatchdog();
         await this.createLink();
         return;
       case 'resumed':
+        this.peerAway = !m.peerPresent;
         if (m.ice.length) this.ice = [...m.ice, ...parseExtraIce(this.settings)];
         if (m.peerPresent && !this.link?.isOpen) this.recover();
         return;
       case 'peer-joined':
+        this.peerAway = false;
         haptic('light');
         this.set({ conn: 'connecting' });
+        this.armMeetWatchdog();
         await this.createLink();
         return;
       case 'peer-resumed':
+        this.peerAway = false;
         if (!this.link?.isOpen) this.recover();
         return;
       case 'peer-left':
-        if (!m.temporary && !this.link?.isOpen) this.close('O outro dispositivo saiu da sessão.');
+        this.peerAway = true;
+        if (this.link?.isOpen) {
+          // The P2P path may still be alive (only the other's signaling dropped) or
+          // already dead (its app was closed). Probe now instead of waiting for ICE.
+          if (this.meetTarget) this.probePeer();
+          return;
+        }
+        // A remembered device that went away (app closed, iOS suspended it…):
+        // wait for it again right away instead of holding a dead room.
+        if (this.fallbackToMeet()) return;
+        if (!m.temporary) this.close('O outro dispositivo saiu da sessão.');
         return;
       case 'signal':
         return this.onSignal(m.data);
       case 'error':
         if (m.code === 'no_peer') return; // peer temporarily offline; signals will be re-sent
+        if (this.meetTarget && !this.link?.isOpen && this.autoMeet) {
+          // Rendezvous problems are retried quietly (rate limit, server restart, expired room).
+          this.scheduleMeet(m.code === 'rate_limited' ? Math.max(5, m.retryAfter ?? 30) * 1000 : 3000);
+          return;
+        }
         if (this.snap.conn === 'connected' && m.code !== 'invalid_session') return;
         if (m.code === 'invalid_session' && this.link?.isOpen) return; // P2P still alive
         this.fail(m.code, ERRORS[m.code] ?? m.message ?? 'Erro no servidor de sinalização.');
@@ -382,7 +490,7 @@ export class Session extends Emitter<Events> {
     this.transfers.setChannel(ch);
     for (const m of this.early.splice(0)) {
       if (m instanceof ArrayBuffer) this.transfers.handleBinary(m);
-      else this.transfers.handleMessage(m);
+      else this.onPeerMessage(m);
     }
   }
 
@@ -406,6 +514,7 @@ export class Session extends Emitter<Events> {
       platform: detectPlatform(),
       proof,
       maxChunk: DEFAULTS.maxChunkSize,
+      device: deviceId(),
     };
     const ok = link.send(JSON.stringify(hello));
     this.note(`hello sent g${link.gen} ${ok ? 'ok' : `FAILED (channel ${link.channel?.readyState})`}`);
@@ -436,8 +545,20 @@ export class Session extends Emitter<Events> {
           return;
         }
         this.bindTransfers(link);
+        if (this.meetWatchdog) clearTimeout(this.meetWatchdog);
+        this.meetWatchdog = null;
+        const name = msg.name || 'Dispositivo';
+        this.peerDevice = msg.device ?? null;
+        if (this.peerDevice) touchPeer(this.peerDevice, { name, platform: msg.platform, lastSeen: Date.now() });
         if (this.snap.conn !== 'connected') haptic('success');
-        this.set({ conn: 'connected', error: undefined, errorCode: undefined, peer: { name: msg.name || 'Dispositivo', platform: msg.platform, verification, sas } });
+        this.set({ conn: 'connected', error: undefined, errorCode: undefined, meeting: undefined, peer: { name, platform: msg.platform, verification, sas, device: this.peerDevice ?? undefined } });
+        // Remember this device (or confirm we already share a secret).
+        if (this.peerDevice && this.peerDevice !== deviceId()) {
+          const mine = getPeer(this.peerDevice);
+          link.send(JSON.stringify({ type: 'remember-sync', tag: mine ? secretTag(mine.secret) : null } satisfies PeerMessage));
+          this.mySyncSent = true;
+          if (this.peerTag !== undefined) this.resolveRemember();
+        }
         return;
       }
       case 'ping':
@@ -447,10 +568,82 @@ export class Session extends Emitter<Events> {
         return;
       case 'bye':
         this.close('O outro dispositivo encerrou a conexão.');
+        this.fallbackToMeet(1000); // quietly wait until it comes back
+        return;
+      case 'remember-sync':
+      case 'remember':
+      case 'remember-ok':
+        if (!this.link || this.peerHelloChannel !== this.link.channel) {
+          if (this.early.length < 512) this.early.push(msg);
+          return;
+        }
+        this.onRemember(msg);
         return;
       default:
         if (this.link && this.peerHelloChannel === this.link.channel) this.transfers.handleMessage(msg);
         else if (this.early.length < 512) this.early.push(msg); // peer bound first; replay once our handshake completes
+    }
+  }
+
+  private mySyncSent = false;
+  private probeTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** Ping the peer; no traffic within 3 s means the link is gone. */
+  private probePeer() {
+    const link = this.link;
+    if (!link?.isOpen || this.probeTimer) return;
+    const sentAt = Date.now();
+    link.send(JSON.stringify({ type: 'ping', ts: sentAt } satisfies PeerMessage));
+    this.probeTimer = setTimeout(() => {
+      this.probeTimer = null;
+      if (link === this.link && this.lastSeen < sentAt && this.snap.conn === 'connected') {
+        this.note('probe: no answer');
+        this.onLinkLost();
+      }
+    }, 3000);
+  }
+
+  private onRemember(msg: Extract<PeerMessage, { type: 'remember-sync' | 'remember' | 'remember-ok' }>) {
+    const dev = this.peerDevice;
+    const peer = this.snap.peer;
+    if (!dev || !peer) return;
+    if (msg.type === 'remember-sync') {
+      this.peerTag = msg.tag;
+      if (this.mySyncSent) this.resolveRemember();
+      return;
+    }
+    if (msg.type === 'remember') {
+      // The other side generated a new pairing secret for us: keep it and confirm.
+      const rec: KnownPeer = { device: dev, name: peer.name, platform: peer.platform, secret: msg.secret, pairedAt: Date.now(), lastSeen: Date.now() };
+      savePeer(rec);
+      this.meetTarget = rec;
+      this.note('remembered (received)');
+      this.link?.send(JSON.stringify({ type: 'remember-ok', tag: secretTag(msg.secret) } satisfies PeerMessage));
+      return;
+    }
+    if (this.pendingSecret && msg.tag === secretTag(this.pendingSecret)) {
+      const rec: KnownPeer = { device: dev, name: peer.name, platform: peer.platform, secret: this.pendingSecret, pairedAt: Date.now(), lastSeen: Date.now() };
+      this.pendingSecret = null;
+      savePeer(rec);
+      this.meetTarget = rec;
+      this.note('remembered (generated)');
+    }
+  }
+
+  /** Both tags known: keep the shared secret, or (one side only) issue a new one. */
+  private resolveRemember() {
+    const dev = this.peerDevice;
+    if (!dev || this.peerTag === undefined) return;
+    const mine = getPeer(dev);
+    const myTag = mine ? secretTag(mine.secret) : null;
+    if (mine && myTag === this.peerTag) {
+      this.meetTarget = mine;
+      return;
+    }
+    // Exactly one side (the smaller device id) generates, so they never race.
+    if (deviceId() < dev && !this.pendingSecret) {
+      this.pendingSecret = newPairSecret();
+      this.link?.send(JSON.stringify({ type: 'remember', secret: this.pendingSecret } satisfies PeerMessage));
     }
   }
 
@@ -477,6 +670,8 @@ export class Session extends Emitter<Events> {
     this.detachChannel();
     if (this.lostSince === null) this.lostSince = Date.now();
     this.set({ conn: 'reconnecting' });
+    // The other app already left the room: meet it again instead of waiting here.
+    if (this.peerAway && this.fallbackToMeet(0)) return;
     this.recover();
   }
 
@@ -488,7 +683,11 @@ export class Session extends Emitter<Events> {
    */
   private recover(fromPeerRequest = false) {
     if (this.disposed) return;
+    // Remembered device: after a short in-room attempt, the rendezvous is the
+    // more reliable path (works even if the other app was restarted).
+    if (this.meetTarget && this.lostSince !== null && Date.now() - this.lostSince > 15_000 && this.fallbackToMeet(0)) return;
     if (this.lostSince !== null && Date.now() - this.lostSince > RECONNECT_GIVE_UP_MS) {
+      if (this.fallbackToMeet(0)) return;
       this.fail('lost', 'Não foi possível restabelecer a conexão.');
       return;
     }
@@ -511,7 +710,13 @@ export class Session extends Emitter<Events> {
   }
 
   private onForeground() {
-    if (this.disposed || !this.role) return;
+    if (this.disposed) return;
+    const c = this.snap.conn;
+    if (this.meetTarget && this.autoMeet && (c === 'closed' || c === 'error' || (!this.role && c === 'idle'))) {
+      this.fallbackToMeet(0);
+      return;
+    }
+    if (!this.role) return;
     this.signaling?.poke();
     if (this.snap.conn === 'connected' && this.link?.isOpen) {
       this.lastSeen = Math.max(this.lastSeen, Date.now() - 15_000);
@@ -568,8 +773,10 @@ export class Session extends Emitter<Events> {
   // Teardown
 
   private resetPeer() {
-    this.link?.close();
+    // Detach first: closing the old link must not be taken for a lost connection.
+    const old = this.link;
     this.link = null;
+    old?.close();
     this.detachChannel();
     this.gen = 0;
     this.lostSince = null;
@@ -577,6 +784,13 @@ export class Session extends Emitter<Events> {
     for (const t of [this.reconnectTimer, this.disconnectTimer]) if (t) clearTimeout(t);
     if (this.keepaliveTimer) clearInterval(this.keepaliveTimer);
     if (this.routeTimer) clearInterval(this.routeTimer);
+    if (this.meetWatchdog) clearTimeout(this.meetWatchdog);
+    this.meetWatchdog = null;
+    this.peerDevice = null;
+    this.peerTag = undefined;
+    this.pendingSecret = null;
+    this.mySyncSent = false;
+    this.peerAway = false;
     this.signaling?.close();
     this.signaling = null;
   }
@@ -594,11 +808,14 @@ export class Session extends Emitter<Events> {
 
   /** User-initiated end of the session. */
   leave() {
+    this.autoMeet = false; // the user disconnected on purpose
+    if (this.meetTimer) clearTimeout(this.meetTimer);
+    this.meetTimer = null;
     this.link?.send(JSON.stringify({ type: 'bye' } satisfies PeerMessage));
     for (const t of this.transfers.transfers.values()) if (!isFinal(t.status)) this.transfers.cancel(t.tid);
     this.resetPeer();
     this.role = null;
-    this.set({ conn: 'idle', role: null, code: undefined, inviteUrl: undefined, peer: undefined, error: undefined, errorCode: undefined, route: 'unknown' });
+    this.set({ conn: 'idle', role: null, code: undefined, inviteUrl: undefined, peer: undefined, meeting: undefined, error: undefined, errorCode: undefined, route: 'unknown' });
   }
 
   dispose() {

@@ -68,6 +68,45 @@ afterEach(async () => {
 });
 
 describe('signaling server', () => {
+  it('meet: remembered devices rendezvous by key, in either order, and relay signals', async () => {
+    const key = 'a'.repeat(64);
+    const a = await client();
+    a.send({ t: 'meet', key });
+    const w = await a.next();
+    expect(w.t).toBe('waiting');
+    const b = await client();
+    b.send({ t: 'meet', key });
+    expect((await b.next()).t).toBe('joined');
+    expect((await a.next()).t).toBe('peer-joined');
+    b.send({ t: 'signal', data: { kind: 'restart-request' } });
+    expect(await a.next()).toEqual({ t: 'signal', data: { kind: 'restart-request' } });
+    // The key was released: a third device with the same key starts a new wait.
+    const c = await client();
+    c.send({ t: 'meet', key });
+    expect((await c.next()).t).toBe('waiting');
+  });
+
+  it('meet: different keys never pair; a waiting device that leaves frees its key', async () => {
+    const a = await client();
+    a.send({ t: 'meet', key: '1'.repeat(64) });
+    expect((await a.next()).t).toBe('waiting');
+    const b = await client();
+    b.send({ t: 'meet', key: '2'.repeat(64) });
+    expect((await b.next()).t).toBe('waiting');
+    a.close();
+    await new Promise((r) => setTimeout(r, 100));
+    const c = await client();
+    c.send({ t: 'meet', key: '1'.repeat(64) });
+    expect((await c.next()).t).toBe('waiting'); // not joined to a vanished device
+  });
+
+  it('meet: rejects malformed keys', async () => {
+    const a = await client();
+    a.send({ t: 'meet', key: 'not-hex' });
+    const m = await a.next();
+    expect(m.t).toBe('error');
+  });
+
   it('pairs two peers with a code and relays signals both ways', async () => {
     const a = await client();
     a.send({ t: 'create' });

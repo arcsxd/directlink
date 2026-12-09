@@ -1,11 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { store, useApp } from '../hooks/store.ts';
 import { pickDocuments, pickMedia, readClipboard, sourcesFromFiles, takeShareInbox } from '../core/actions.ts';
-import { categorize, extensionOf, formatBytes } from '../core/format.ts';
+import { categorize, extensionOf, formatBytes, formatDateTime } from '../core/format.ts';
+import { conversationWith, loadHistory, subscribeHistory, type HistoryEntry } from '../core/history.ts';
+import { loadPeers, subscribePeers } from '../core/devices.ts';
+import { refFromHistory } from '../core/actions.ts';
 import { platformLabel } from '../core/platform.ts';
 import { MAX_ITEMS_PER_TRANSFER, type OutgoingItem } from '../core/transfer.ts';
 import { isNativeApp, onNative } from '../native/bridge.ts';
-import { TransferCard } from '../components/TransferCard.tsx';
+import { FileActions, TextBubble, TransferCard } from '../components/TransferCard.tsx';
 import { Button, Card, Header, Pill, Sheet, EmptyState } from '../components/UI.tsx';
 import {
   IconAlert,
@@ -22,7 +25,7 @@ import {
   IconWifi,
   IconX,
 } from '../components/Icons.tsx';
-import { CONN_LABEL } from './HomePage.tsx';
+import { CONN_LABEL, peerPresence } from './HomePage.tsx';
 
 function RouteBadge({ route }: { route: string }) {
   if (route === 'direct-lan')
@@ -219,6 +222,43 @@ function Composer() {
   );
 }
 
+/** A past message or file of this conversation (from the local history). */
+function PastItem({ e }: { e: HistoryEntry }) {
+  const mine = e.direction === 'out';
+  if (e.kind === 'text' && e.text) {
+    return (
+      <div data-testid="past-item" data-kind="text">
+        <TextBubble text={e.text} mine={mine} />
+        <p className={'mt-0.5 px-2 text-[11px] text-ink-3 ' + (mine ? 'text-right' : '')}>{formatDateTime(e.at)}</p>
+      </div>
+    );
+  }
+  const ref = refFromHistory(e);
+  const ok = e.status === 'completed';
+  return (
+    <div className={'flex ' + (mine ? 'justify-end' : 'justify-start')} data-testid="past-item" data-kind="file">
+      <Card className="w-[85%] p-3">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-accent">
+            <IconCategory category={categorize(e.name, e.mime)} size={19} />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[14px] font-medium">{e.name}</p>
+            <p className="text-[12px] text-ink-2">
+              {formatBytes(e.size)} · {ok ? (mine ? 'Enviado' : 'Recebido') : { failed: 'Falhou', canceled: 'Cancelado', rejected: 'Recusado', completed: '' }[e.status]} · {formatDateTime(e.at)}
+            </p>
+          </div>
+        </div>
+        {!mine && ok && ref && (
+          <div className="mt-2.5">
+            <FileActions fileRef={ref} compact />
+          </div>
+        )}
+      </Card>
+    </div>
+  );
+}
+
 export function SessionPage() {
   const session = useApp((s) => s.session);
   const storage = store.session.storageKind;
@@ -228,7 +268,7 @@ export function SessionPage() {
   const count = list.length;
 
   useEffect(() => {
-    bottom.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    bottom.current?.scrollIntoView({ behavior: count ? 'smooth' : 'auto', block: 'end' });
   }, [count]);
 
   useEffect(() => {
@@ -247,7 +287,19 @@ export function SessionPage() {
   }, []);
 
   const peer = session.peer;
-  const lost = session.conn === 'closed' || session.conn === 'error' || session.conn === 'idle';
+  const conversation = useApp((s) => s.conversation);
+  const peers = useSyncExternalStore(subscribePeers, loadPeers);
+  useSyncExternalStore(subscribeHistory, loadHistory); // re-render when history changes
+  const device = conversation ?? peer?.device ?? null;
+  const known = device ? peers.find((p) => p.device === device) : undefined;
+  // Live session belongs to this conversation (or to an unremembered device).
+  const live = !!peer && (!device || peer.device === device);
+  const online = live && (session.conn === 'connected' || session.conn === 'reconnecting');
+  const lost = !online && (session.conn === 'closed' || session.conn === 'error' || session.conn === 'idle' || !live);
+  const liveTids = new Set(session.transfers.map((t) => t.tid));
+  const past = known ? conversationWith(known.device, known.name).filter((e) => !liveTids.has(e.tid)) : [];
+  const presence = known ? peerPresence(known, session) : null;
+  const waitingForKnown = !!known && !online;
   const bigIncoming = session.transfers.some((t) => t.status === 'request' && t.totalBytes > 1024 ** 3);
 
   return (
@@ -269,23 +321,29 @@ export function SessionPage() {
         title={
           <span className="flex items-center gap-2">
             <span className="truncate" data-testid="peer-name">
-              {peer?.name ?? 'Sessão'}
+              {(online ? peer?.name : undefined) ?? known?.name ?? peer?.name ?? 'Sessão'}
             </span>
             <RouteBadge route={session.route} />
           </span>
         }
         right={
-          !lost && (
+          online && (
             <button className="press flex h-10 w-10 items-center justify-center rounded-full text-bad" onClick={() => store.leaveSession()} aria-label="Desconectar" data-testid="disconnect">
               <IconPower size={20} />
             </button>
           )
         }
       />
-      {peer && (
+      {online && peer ? (
         <p className="-mt-1 px-5 text-[12px] text-ink-2">
           {platformLabel[peer.platform]} · <span data-testid="session-conn">{CONN_LABEL[session.conn].text}</span>
         </p>
+      ) : (
+        presence && (
+          <p className="-mt-1 px-5 text-[12px] text-ink-2" data-testid="presence">
+            {presence.text}
+          </p>
+        )
       )}
 
       {session.conn === 'reconnecting' && (
@@ -294,7 +352,22 @@ export function SessionPage() {
           Reconectando… as transferências continuam de onde pararam.
         </div>
       )}
-      {lost && (
+      {waitingForKnown && known && (
+        <Card className="mx-4 mt-3 p-4" data-testid="waiting-card">
+          <p className="flex items-center gap-2 font-semibold">
+            <span className="h-2 w-2 animate-pulse rounded-full bg-ink-3" /> Aguardando {known.name}
+          </p>
+          <p className="mt-1 text-[13px] text-ink-2">
+            Quando {known.name} abrir o DirectLink, a conexão volta sozinha — sem QR Code. As mensagens só são entregues com os dois apps abertos ao mesmo tempo: nada fica guardado em servidor.
+          </p>
+          {!session.meeting && (
+            <Button className="mt-3 w-full" variant="primary" onClick={() => store.openConversation(known.device)} data-testid="reconnect">
+              Conectar
+            </Button>
+          )}
+        </Card>
+      )}
+      {lost && !known && (
         <Card className="mx-4 mt-3 p-4">
           <p className="flex items-center gap-2 font-semibold">
             <IconAlert size={18} className="text-bad" /> {session.error ?? 'Sessão encerrada.'}
@@ -304,7 +377,7 @@ export function SessionPage() {
           </Button>
         </Card>
       )}
-      {!lost && <SecurityPanel />}
+      {online && <SecurityPanel />}
       {bigIncoming && storage === 'memory' && (
         <p className="mx-4 mt-2 rounded-2xl bg-surface-2 px-4 py-3 text-[12px] text-ink-2">
           Este navegador não permite gravar em disco durante o recebimento; arquivos muito grandes ficam na memória. Para vários GB, use o app iOS.
@@ -312,20 +385,28 @@ export function SessionPage() {
       )}
 
       <div className="flex-1 space-y-3 px-4 py-4" data-testid="timeline">
-        {list.length === 0 ? (
+        {past.length > 0 && (
+          <div className="space-y-3" data-testid="past">
+            {past.map((e) => (
+              <PastItem key={e.id} e={e} />
+            ))}
+          </div>
+        )}
+        {online && list.length > 0 && past.length > 0 && <p className="py-1 text-center text-[11px] font-semibold uppercase tracking-wide text-ink-3">Agora</p>}
+        {list.length === 0 && past.length > 0 ? null : list.length === 0 && online ? (
           <EmptyState
             icon={<IconSend />}
             title="Conectado e pronto"
             text="Escolha arquivos, fotos ou escreva uma mensagem. O outro aparelho precisa aceitar antes da transferência começar."
           />
         ) : (
-          list.map((t) => <TransferCard key={t.tid} t={t} />)
+          live && list.map((t) => <TransferCard key={t.tid} t={t} />)
         )}
         <div ref={bottom} />
       </div>
 
       {dragging && <div className="pointer-events-none fixed inset-3 z-40 rounded-[28px] border-[3px] border-dashed border-accent bg-accent/5" />}
-      {!lost && <Composer />}
+      {online && <Composer />}
     </div>
   );
 }

@@ -61,3 +61,23 @@ describe('validation', () => {
     expect(parsePeerMessage(JSON.stringify({ type: 'ack', tid: 't', id: 'a', bytes: -1 }))).toBeNull();
   });
 });
+
+describe('remembered devices (meet / remember)', () => {
+  it('accepts well-formed meet keys and remember messages, rejects malformed ones', () => {
+    expect(parseClientSignal(JSON.stringify({ t: 'meet', key: 'ab'.repeat(32) }))).toEqual({ t: 'meet', key: 'ab'.repeat(32) });
+    expect(parseClientSignal(JSON.stringify({ t: 'meet', key: 'AB'.repeat(32) }))).toBeNull();
+    expect(parseClientSignal(JSON.stringify({ t: 'meet', key: 'ab'.repeat(31) }))).toBeNull();
+
+    const secret = 'A'.repeat(43);
+    expect(parsePeerMessage(JSON.stringify({ type: 'remember', secret }))).toEqual({ type: 'remember', secret });
+    expect(parsePeerMessage(JSON.stringify({ type: 'remember', secret: secret + '!' }))).toBeNull();
+    expect(parsePeerMessage(JSON.stringify({ type: 'remember-sync', tag: null }))).toEqual({ type: 'remember-sync', tag: null });
+    expect(parsePeerMessage(JSON.stringify({ type: 'remember-sync', tag: 'f'.repeat(32) }))).toEqual({ type: 'remember-sync', tag: 'f'.repeat(32) });
+    expect(parsePeerMessage(JSON.stringify({ type: 'remember-ok', tag: 'zz' }))).toBeNull();
+
+    const hello = { type: 'hello', proto: 1, name: 'A', platform: 'ios-web', maxChunk: 65536 };
+    expect(parsePeerMessage(JSON.stringify({ ...hello, device: 'abcdefghijklmnop_-12' }))).toMatchObject({ device: 'abcdefghijklmnop_-12' });
+    expect(parsePeerMessage(JSON.stringify(hello))).not.toHaveProperty('device');
+    expect(parsePeerMessage(JSON.stringify({ ...hello, device: 'short' }))).toBeNull();
+  });
+});

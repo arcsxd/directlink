@@ -78,7 +78,7 @@ export class SignalingClient extends Emitter<Events> {
           return;
         }
         if (msg.t === 'pong') return;
-        if (msg.t === 'created' || msg.t === 'joined') this.resume = { roomId: msg.roomId, peerId: msg.peerId, token: msg.token };
+        if (msg.t === 'created' || msg.t === 'joined' || msg.t === 'waiting') this.resume = { roomId: msg.roomId, peerId: msg.peerId, token: msg.token };
         this.emit('message', msg);
       };
       ws.onerror = () => {

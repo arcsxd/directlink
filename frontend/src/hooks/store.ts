@@ -5,6 +5,7 @@ import { loadSettings, saveSettings, type Settings } from '../core/settings.ts';
 import { detectCapabilities, type Capabilities } from '../core/platform.ts';
 import type { FileSource } from '../core/files.ts';
 import { isNativeApp, onNative } from '../native/bridge.ts';
+import { forgetPeer, getPeer, lastPeer } from '../core/devices.ts';
 
 export type Screen = 'home' | 'pair' | 'session' | 'history' | 'settings';
 
@@ -23,6 +24,8 @@ export interface AppState {
   ready: boolean;
   /** Startup failure shown instead of a blank screen. */
   fatal?: string;
+  /** Remembered device whose conversation is open (also while it is offline). */
+  conversation: string | null;
   screen: Screen;
   /** What the user tapped on Home (affects default pairing tab and landing view). */
   intent: 'send' | 'receive';
@@ -49,6 +52,7 @@ class AppStore {
     this.state = {
       ready: false,
       screen: 'home',
+      conversation: null,
       intent: 'send',
       pairMode: 'show',
       settings,
@@ -88,8 +92,11 @@ class AppStore {
     clearTimeout(watchdog);
     if (this.state.fatal) return;
     this.set({ caps, ready: true, session: this.session.snapshot });
-    this.consumeInviteFromUrl();
+    const invited = this.consumeInviteFromUrl();
     window.addEventListener('hashchange', () => this.consumeInviteFromUrl());
+    // Reconnect to the last remembered device on its own (both apps open = connected).
+    const last = lastPeer();
+    if (!invited && last) void this.session.meet(last);
     if (isNativeApp()) {
       onNative('link.open', ({ url }) => this.openInvite(url));
     }
@@ -100,7 +107,10 @@ class AppStore {
     s.on('change', (snap) => {
       const prev = this.state.session;
       const patch: Partial<AppState> = { session: snap };
-      if (snap.conn === 'connected' && prev.conn !== 'connected' && (this.state.screen === 'pair' || this.state.screen === 'home')) patch.screen = 'session';
+      // Jump into the conversation only when the user was actively pairing; a
+      // remembered device reconnecting in the background must not yank the screen.
+      if (snap.conn === 'connected' && prev.conn !== 'connected' && this.state.screen === 'pair') patch.screen = 'session';
+      if (snap.peer?.device && snap.peer.device !== this.state.conversation && (this.state.screen !== 'session' || !this.state.conversation)) patch.conversation = snap.peer.device;
       this.set(patch);
     });
     s.on('request', () => {
@@ -113,12 +123,30 @@ class AppStore {
     });
   }
 
-  private consumeInviteFromUrl() {
+  private consumeInviteFromUrl(): boolean {
     const hash = location.hash;
-    if (!/#\/join\//.test(hash)) return;
-    this.openInvite(hash);
+    if (!/#\/join\//.test(hash)) return false;
+    const ok = this.openInvite(hash);
     // Do not leave the secret in the address bar / history.
     history.replaceState(null, '', location.pathname + location.search);
+    return ok;
+  }
+
+  /** Opens the conversation with a remembered device and connects to it if needed. */
+  openConversation(device: string) {
+    const peer = getPeer(device);
+    if (!peer) return;
+    this.set({ screen: 'session', conversation: device });
+    const s = this.state.session;
+    const busy = s.peer?.device === device ? s.conn === 'connected' || s.conn === 'reconnecting' : false;
+    const waiting = s.meeting?.device === device && (s.conn === 'waiting-peer' || s.conn === 'connecting-server' || s.conn === 'connecting');
+    if (!busy && !waiting) void this.session.meet(peer);
+  }
+
+  forgetDevice(device: string) {
+    if (this.session.rememberedDevice === device || this.state.session.meeting?.device === device) this.session.leave();
+    forgetPeer(device);
+    if (this.state.conversation === device) this.set({ conversation: null, screen: this.state.screen === 'session' ? 'home' : this.state.screen });
   }
 
   openInvite(text: string): boolean {

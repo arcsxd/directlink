@@ -25,6 +25,8 @@ export interface IceServerConfig {
 export type ClientSignal =
   | { t: 'create' }
   | { t: 'join'; code: string }
+  /** Rendezvous of two previously paired devices; `key` is derived from their shared secret (hex SHA-256). */
+  | { t: 'meet'; key: string }
   | { t: 'resume'; roomId: string; peerId: string; token: string }
   | { t: 'signal'; data: SignalPayload }
   | { t: 'leave' }
@@ -42,6 +44,8 @@ export type ServerSignal =
       ice: IceServerConfig[];
     }
   | { t: 'joined'; roomId: string; peerId: string; token: string; ice: IceServerConfig[] }
+  /** `meet` with nobody there yet: wait in this room for the other device. */
+  | { t: 'waiting'; roomId: string; peerId: string; token: string; ice: IceServerConfig[] }
   | { t: 'resumed'; roomId: string; peerId: string; peerPresent: boolean; ice: IceServerConfig[] }
   | { t: 'peer-joined' }
   | { t: 'peer-left'; temporary: boolean }
@@ -106,6 +110,8 @@ export type PeerMessage =
       /** HMAC proof binding the DTLS fingerprints to the invite secret (base64url). */
       proof?: string;
       maxChunk: number;
+      /** Stable random id of this installation (used to remember paired devices). */
+      device?: string;
     }
   | { type: 'offer'; tid: string; items: ItemMeta[]; totalBytes: number }
   | { type: 'accept'; tid: string; offsets?: Record<string, number> }
@@ -122,7 +128,12 @@ export type PeerMessage =
   | { type: 'done'; tid: string }
   | { type: 'ping'; ts: number }
   | { type: 'pong'; ts: number }
-  | { type: 'bye' };
+  | { type: 'bye' }
+  /** Remembered-device handshake: tag of the pairing secret each side holds for the other (null = none). */
+  | { type: 'remember-sync'; tag: string | null }
+  /** New pairing secret (base64url, 32 bytes), sent over the authenticated channel. */
+  | { type: 'remember'; secret: string }
+  | { type: 'remember-ok'; tag: string };
 
 export type PeerMessageType = PeerMessage['type'];
 

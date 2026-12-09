@@ -17,6 +17,14 @@
 | Coleta de dados | Sem contas, sem analytics, sem telemetria. O servidor guarda apenas, em memória, salas ativas e contadores de rate limit por IP. |
 | Segredos no repositório | Nenhum. TURN usa credenciais temporárias derivadas de `TURN_SECRET` (variável de ambiente do servidor). `.env`, `Local.xcconfig` e chaves estão no `.gitignore`. |
 
+## Aparelhos lembrados
+
+- No primeiro pareamento, o aparelho com o menor identificador gera um segredo aleatório de 256 bits e o envia **pelo DataChannel já autenticado** (nunca pelo servidor). Cada lado o guarda no armazenamento local.
+- Para se reencontrar, ambos enviam ao servidor de sinalização `SHA-256("directlink-meet-v1|" + segredo)` (mensagem `meet`). O servidor só vê esse hash — não consegue derivar o segredo — e junta os dois na mesma sala.
+- O mesmo segredo é usado como chave da prova HMAC do `hello`, então as reconexões aparecem como **verificadas**: um servidor malicioso não consegue se passar pelo outro aparelho sem conhecer o segredo.
+- O segredo herda a confiança do pareamento original: se o primeiro pareamento foi por código numérico sem conferir os emojis, a lembrança também não está verificada.
+- Metadado novo: a chave `meet` é estável, então o servidor pode correlacionar que "o mesmo par" se conectou várias vezes (não quem é).
+
 ## Camada adicional de criptografia ponta a ponta — avaliação
 
 Foi avaliada uma camada AES-GCM sobre o DataChannel. Conclusão: **não adiciona confidencialidade real** porque o DTLS já é ponta a ponta entre os dois aparelhos (o TURN não termina o DTLS). O risco residual era a autenticidade das chaves DTLS (servidor de sinalização), e isso foi resolvido pela autenticação HMAC/SAS acima, que é a peça de "gerenciamento seguro de chaves" necessária. Uma segunda cifra só custaria CPU/bateria em arquivos de GB.

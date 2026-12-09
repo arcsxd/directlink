@@ -19,6 +19,7 @@ Nada é simulado na conexão: sobem o **servidor de sinalização real** (proces
 | Texto + JPEG + PNG + PDF (nome com acento e espaço) + ZIP + `.swift` + CSV + extensão personalizada + 24 MB binário + arquivo vazio | SHA-256 do original (Node) = SHA-256 calculado pelo app = SHA-256 do arquivo gravado (Web Crypto) |
 | Primeira mensagem do canal perdida (corrida vista no CI, reproduzida descartando-a no anfitrião) | Handshake se recupera com o reenvio do `hello`; mensagem seguinte entregue |
 | Abertura com API de armazenamento que nunca responde (modo Tela de Início simulado) | App aparece em < 3 s com OPFS desativado; nunca tela vazia |
+| Aparelho lembrado: fechar e reabrir o app de um lado; depois fechar os dois e reabrir | Reconecta **sem código** (sala `meet`), estado verificado, conversa anterior visível e nova mensagem nos dois sentidos |
 | Resposta no sentido inverso | Texto recebido e exibido |
 | Recusa | Emissor vê "recusado" |
 | Pausa pelo receptor | Emissor para de enviar (bytes enviados não mudam) e retoma |
@@ -64,6 +65,13 @@ Use **dois iPhones físicos**. Anote modelo, versão do iOS, rede, rota exibida 
 - [ ] Código expirado (aguardar 10 min) → mensagem e botão "Gerar novo código"
 - [ ] Código já usado → "Código não encontrado ou já utilizado"
 - [ ] Emojis de segurança iguais nos dois aparelhos (código) / "Conexão verificada" (QR)
+
+### Aparelhos lembrados
+
+- [ ] Parear por QR, fechar o app em um iPhone e reabrir → conecta sozinho, sem QR, e a conversa anterior aparece
+- [ ] Fechar os dois apps e reabrir → reconectam sozinhos
+- [ ] Com o outro app fechado → conversa mostra "Aguardando…" e conecta quando ele abrir
+- [ ] Ajustes → Esquecer → volta a exigir QR
 
 ### Transferência
 

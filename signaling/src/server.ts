@@ -37,6 +37,8 @@ export function createSignalingServer(cfg: ServerConfig, log: (...a: unknown[]) 
     iceServers: () => buildIceServers(cfg),
   });
   const createLimiter = new RateLimiter(cfg.createLimit.max, cfg.createLimit.windowMs);
+  // Remembered devices re-meet on every app launch / reconnection: generous but bounded.
+  const meetLimiter = new RateLimiter(cfg.createLimit.max * 4, cfg.createLimit.windowMs);
   const joinFailLimiter = new RateLimiter(cfg.joinFailLimit.max, cfg.joinFailLimit.windowMs);
   const connsPerIp = new Map<string, number>();
 
@@ -99,6 +101,10 @@ export function createSignalingServer(cfg: ServerConfig, log: (...a: unknown[]) 
           if (!createLimiter.hit(ip)) return conn.send({ t: 'error', code: 'rate_limited', retryAfter: createLimiter.retryAfterSec(ip) });
           rooms.create(conn);
           return;
+        case 'meet':
+          if (!meetLimiter.hit(ip)) return conn.send({ t: 'error', code: 'rate_limited', retryAfter: meetLimiter.retryAfterSec(ip) });
+          rooms.meet(conn, msg.key);
+          return;
         case 'join': {
           if (joinFailLimiter.isLimited(ip)) {
             return conn.send({ t: 'error', code: 'rate_limited', retryAfter: joinFailLimiter.retryAfterSec(ip) });
@@ -139,6 +145,7 @@ export function createSignalingServer(cfg: ServerConfig, log: (...a: unknown[]) 
   const timer = setInterval(() => {
     rooms.sweep();
     createLimiter.sweep();
+    meetLimiter.sweep();
     joinFailLimiter.sweep();
     for (const ws of wss.clients) {
       const state = ws as WebSocket & { __alive?: boolean };

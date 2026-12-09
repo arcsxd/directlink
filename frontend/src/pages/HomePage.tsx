@@ -1,13 +1,14 @@
 import { useSyncExternalStore } from 'react';
 import { store, useApp } from '../hooks/store.ts';
-import { loadHistory, subscribeHistory } from '../core/history.ts';
+import { lastEntryWith, loadHistory, subscribeHistory } from '../core/history.ts';
+import { loadPeers, subscribePeers, type KnownPeer } from '../core/devices.ts';
 import { categorize, formatBytes, formatDateTime } from '../core/format.ts';
 import { platformLabel } from '../core/platform.ts';
 import { brand } from '../config/brand.ts';
 import { Logo } from '../components/Logo.tsx';
 import { Card, Dot, EmptyState, SectionTitle } from '../components/UI.tsx';
 import { IconCategory, IconHistory, IconReceive, IconSend, IconSettings, IconText, IconShield, IconPower } from '../components/Icons.tsx';
-import type { ConnState } from '../core/session.ts';
+import type { ConnState, SessionSnapshot } from '../core/session.ts';
 
 export const CONN_LABEL: Record<ConnState, { text: string; tone: 'ok' | 'warn' | 'bad' | 'muted' }> = {
   idle: { text: 'Pronto para conectar', tone: 'muted' },
@@ -20,11 +21,56 @@ export const CONN_LABEL: Record<ConnState, { text: string; tone: 'ok' | 'warn' |
   error: { text: 'Erro de conexão', tone: 'bad' },
 };
 
+/** Live state of a remembered device, from the current session. */
+export function peerPresence(p: KnownPeer, s: SessionSnapshot): { text: string; tone: 'ok' | 'warn' | 'muted' } {
+  if (s.peer?.device === p.device && s.conn === 'connected') return { text: 'Conectado', tone: 'ok' };
+  if (s.peer?.device === p.device && s.conn === 'reconnecting') return { text: 'Reconectando…', tone: 'warn' };
+  if (s.meeting?.device === p.device) {
+    if (s.conn === 'connecting') return { text: 'Conectando…', tone: 'warn' };
+    if (s.conn === 'waiting-peer' || s.conn === 'connecting-server') return { text: 'Aguardando abrir o app', tone: 'muted' };
+  }
+  return { text: 'Offline', tone: 'muted' };
+}
+
+function Conversation({ p, session }: { p: KnownPeer; session: SessionSnapshot }) {
+  const last = lastEntryWith(p.device, p.name);
+  const presence = peerPresence(p, session);
+  const initial = (p.name.trim()[0] ?? '?').toUpperCase();
+  return (
+    <li>
+      <button className="press flex w-full items-center gap-3 px-4 py-3 text-left" onClick={() => store.openConversation(p.device)} data-testid="conversation" data-device={p.device}>
+        <div className="relative">
+          <div className="accent-gradient flex h-12 w-12 items-center justify-center rounded-full text-[19px] font-bold text-white">{initial}</div>
+          <span className={'absolute -bottom-0.5 -right-0.5 h-3.5 w-3.5 rounded-full ring-2 ring-surface ' + (presence.tone === 'ok' ? 'bg-ok' : presence.tone === 'warn' ? 'bg-warn' : 'bg-ink-3/60')} />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-baseline justify-between gap-2">
+            <p className="truncate text-[16px] font-semibold">{p.name}</p>
+            {last && <span className="shrink-0 text-[12px] text-ink-3">{formatDateTime(last.at)}</span>}
+          </div>
+          <p className="truncate text-[14px] text-ink-2">
+            {last
+              ? `${last.direction === 'out' ? 'Você: ' : ''}${last.kind === 'text' ? last.text : '📎 ' + last.name}`
+              : presence.text}
+          </p>
+          {last && <p className="text-[12px] text-ink-3">{presence.text}</p>}
+        </div>
+      </button>
+    </li>
+  );
+}
+
 export function HomePage() {
   const session = useApp((s) => s.session);
   const history = useSyncExternalStore(subscribeHistory, loadHistory);
+  const peers = useSyncExternalStore(subscribePeers, loadPeers);
   const recent = history.slice(0, 5);
-  const c = CONN_LABEL[session.conn];
+  const c =
+    session.meeting && (session.conn === 'waiting-peer' || session.conn === 'connecting-server')
+      ? { text: `Aguardando ${session.meeting.name}`, tone: 'muted' as const }
+      : CONN_LABEL[session.conn];
+  // A connected device that is not (yet) remembered still gets its card.
+  const unknownPeer = session.peer && !peers.some((p) => p.device === session.peer?.device) && (session.conn === 'connected' || session.conn === 'reconnecting');
 
   return (
     <div className="safe-top safe-bottom mx-auto flex min-h-full max-w-md flex-col px-5">
@@ -80,7 +126,20 @@ export function HomePage() {
         </button>
       </div>
 
-      {session.peer && (session.conn === 'connected' || session.conn === 'reconnecting') && (
+      {peers.length > 0 && (
+        <>
+          <SectionTitle>Conversas</SectionTitle>
+          <Card className="overflow-hidden">
+            <ul className="divide-y divide-line">
+              {peers.map((p) => (
+                <Conversation key={p.device} p={p} session={session} />
+              ))}
+            </ul>
+          </Card>
+        </>
+      )}
+
+      {unknownPeer && session.peer && (
         <>
           <SectionTitle>Dispositivo conectado</SectionTitle>
           <Card className="flex items-center gap-3 p-4">

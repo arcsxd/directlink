@@ -1,7 +1,10 @@
 import { store, useApp } from '../hooks/store.ts';
+import { useState, useSyncExternalStore } from 'react';
 import type { Theme } from '../core/settings.ts';
+import { loadPeers, subscribePeers, type KnownPeer } from '../core/devices.ts';
+import { formatDateTime } from '../core/format.ts';
 import { brand } from '../config/brand.ts';
-import { Card, Header, SectionTitle, Segmented, cx } from '../components/UI.tsx';
+import { Button, Card, Header, SectionTitle, Segmented, Sheet, cx } from '../components/UI.tsx';
 
 function Row({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
@@ -31,6 +34,8 @@ function Toggle({ on, onChange }: { on: boolean; onChange: (v: boolean) => void 
 export function SettingsPage() {
   const settings = useApp((s) => s.settings);
   const update = (patch: Partial<typeof settings>) => store.updateSettings({ ...settings, ...patch });
+  const peers = useSyncExternalStore(subscribePeers, loadPeers);
+  const [forget, setForget] = useState<KnownPeer | null>(null);
 
   return (
     <div className="mx-auto flex min-h-full max-w-md flex-col">
@@ -65,6 +70,26 @@ export function SettingsPage() {
           </Row>
         </Card>
 
+        {peers.length > 0 && (
+          <>
+            <SectionTitle>Aparelhos lembrados</SectionTitle>
+            <Card className="divide-y divide-line">
+              {peers.map((p) => (
+                <div key={p.device} className="flex items-center gap-3 px-4 py-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[15px] font-medium">{p.name}</p>
+                    <p className="text-[12px] text-ink-2">Última conexão {formatDateTime(p.lastSeen)}</p>
+                  </div>
+                  <button className="press rounded-xl bg-bad/10 px-3 py-1.5 text-[13px] font-semibold text-bad" onClick={() => setForget(p)} data-testid="forget-device">
+                    Esquecer
+                  </button>
+                </div>
+              ))}
+            </Card>
+            <p className="mt-2 px-1 text-[12px] text-ink-2">Aparelhos lembrados se reconectam sozinhos quando os dois apps estão abertos, sem QR Code. A chave fica só nos dois aparelhos.</p>
+          </>
+        )}
+
         <SectionTitle>Sobre</SectionTitle>
         <Card className="divide-y divide-line">
           <Row label="Versão">
@@ -77,6 +102,22 @@ export function SettingsPage() {
           </Row>
         </Card>
       </div>
+      <Sheet open={!!forget} onClose={() => setForget(null)} title={forget ? `Esquecer ${forget.name}?` : undefined}>
+        <p className="text-[15px] text-ink-2">A reconexão automática deixa de funcionar e será preciso parear de novo com QR Code ou código. O histórico de mensagens continua neste aparelho.</p>
+        <div className="mt-5 grid grid-cols-2 gap-3">
+          <Button onClick={() => setForget(null)}>Cancelar</Button>
+          <Button
+            variant="danger"
+            onClick={() => {
+              if (forget) store.forgetDevice(forget.device);
+              setForget(null);
+            }}
+            data-testid="confirm-forget"
+          >
+            Esquecer
+          </Button>
+        </div>
+      </Sheet>
     </div>
   );
 }

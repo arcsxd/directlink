@@ -32,6 +32,10 @@ export function parseSignalPayload(v: unknown): SignalPayload | null {
   return null;
 }
 
+const DEVICE_RE = /^[A-Za-z0-9_-]{16,64}$/;
+const TAG_RE = /^[0-9a-f]{32}$/;
+const SECRET_RE = /^[A-Za-z0-9_-]{43}$/;
+
 export function parseClientSignal(raw: string): ClientSignal | null {
   let v: unknown;
   try {
@@ -47,6 +51,8 @@ export function parseClientSignal(raw: string): ClientSignal | null {
       return { t: v.t };
     case 'join':
       return isStr(v.code, 16) && /^\d{4,10}$/.test(v.code) ? { t: 'join', code: v.code } : null;
+    case 'meet':
+      return typeof v.key === 'string' && /^[0-9a-f]{64}$/.test(v.key) ? { t: 'meet', key: v.key } : null;
     case 'resume':
       return isId(v.roomId) && isId(v.peerId) && isStr(v.token, 128)
         ? { t: 'resume', roomId: v.roomId, peerId: v.peerId, token: v.token }
@@ -109,6 +115,7 @@ export function parsePeerMessage(raw: string): PeerMessage | null {
     case 'hello':
       if (!isNonNegInt(v.proto) || !isStr(v.name, 64) || !isStr(v.platform, 32) || !isNonNegInt(v.maxChunk)) return null;
       if (v.proof !== undefined && !isStr(v.proof, 128)) return null;
+      if (v.device !== undefined && !(typeof v.device === 'string' && DEVICE_RE.test(v.device))) return null;
       return {
         type: 'hello',
         proto: v.proto,
@@ -116,6 +123,7 @@ export function parsePeerMessage(raw: string): PeerMessage | null {
         platform: (['ios-app', 'ios-web', 'android-web', 'desktop-web'].includes(v.platform as string) ? v.platform : 'unknown') as never,
         proof: v.proof as string | undefined,
         maxChunk: v.maxChunk,
+        ...(v.device !== undefined ? { device: v.device as string } : {}),
       };
     case 'offer': {
       if (!isId(tid) || !isNonNegInt(v.totalBytes)) return null;
@@ -158,6 +166,12 @@ export function parsePeerMessage(raw: string): PeerMessage | null {
       return isNonNegInt(v.ts) ? { type: v.type, ts: v.ts } : null;
     case 'bye':
       return { type: 'bye' };
+    case 'remember-sync':
+      return v.tag === null || (typeof v.tag === 'string' && TAG_RE.test(v.tag)) ? { type: 'remember-sync', tag: v.tag as string | null } : null;
+    case 'remember':
+      return typeof v.secret === 'string' && SECRET_RE.test(v.secret) ? { type: 'remember', secret: v.secret } : null;
+    case 'remember-ok':
+      return typeof v.tag === 'string' && TAG_RE.test(v.tag) ? { type: 'remember-ok', tag: v.tag } : null;
     default:
       return null;
   }

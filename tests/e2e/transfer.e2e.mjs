@@ -13,7 +13,7 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { basename, join } from 'node:path';
 import { statSync, rmSync, readFileSync } from 'node:fs';
-import { launchDevice, pairWithCode, receivedSha256, root, serveStatic, startSignaling, transferState, waitTransfer } from './helpers.mjs';
+import { dumpDiagnostics, launchDevice, pairWithCode, receivedSha256, root, serveStatic, startSignaling, transferState, waitTransfer } from './helpers.mjs';
 import { fixturesDir, makeBigFile, makeFixtures, sha256File } from './fixtures.mjs';
 
 const BIG_MB = Number(process.env.E2E_BIG_MB ?? 1024);
@@ -164,6 +164,77 @@ describe('DirectLink end-to-end (two browsers, real WebRTC)', () => {
       report.push(`[e2e] stuck storage API at startup → app rendered in ${ms} ms with OPFS disabled (no blank screen)`);
     } finally {
       await A.close();
+    }
+  });
+
+  it('remembers the paired device: reconnects after the app is closed, without a code, and keeps the conversation', async () => {
+    const A = await launchDevice('A', signaling.url);
+    const B = await launchDevice('B', signaling.url);
+    const conn = (page) => page.evaluate(() => window.__directlink.state.session);
+    const sendText = async (from, to, text) => {
+      await from.getByTestId('message-input').fill(text);
+      await from.getByTestId('send').click();
+      await to.getByTestId('accept').click();
+      await to.waitForFunction(
+        (txt) => [...window.__directlink.session.transfers.transfers.values()].some((t) => t.direction === 'in' && t.status === 'completed' && t.items[0]?.text === txt),
+        text,
+        { timeout: 30_000 },
+      );
+    };
+    const remembered = (page) => page.waitForFunction(() => JSON.parse(localStorage.getItem('directlink.peers.v1') || '[]').length === 1, null, { timeout: 15_000 });
+    const reconnected = (page) => page.waitForFunction(() => window.__directlink.state.session.conn === 'connected', null, { timeout: 45_000 });
+    try {
+      await pairWithCode(A, B, web.url);
+      await sendText(B.page, A.page, 'primeira mensagem');
+      await remembered(A.page);
+      await remembered(B.page);
+      const [pa, pb] = await Promise.all([A.page, B.page].map((p) => p.evaluate(() => JSON.parse(localStorage.getItem('directlink.peers.v1'))[0])));
+      assert.equal(pa.secret, pb.secret, 'both devices keep the same pairing secret');
+
+      // 1) B's app is closed (page destroyed, storage kept) and opened again.
+      const t0 = Date.now();
+      await B.page.close();
+      B.page = await B.context.newPage();
+      await B.page.goto(web.url);
+      await reconnected(B.page);
+      await reconnected(A.page);
+      const ms1 = Date.now() - t0;
+      const sa = await conn(A.page);
+      const sb = await conn(B.page);
+      assert.equal(sa.peer.verification, 'verified', 'reconnection is authenticated by the remembered secret');
+      assert.equal(sb.peer.verification, 'verified');
+      assert.equal(sb.code, undefined, 'no pairing code involved');
+
+      // The conversation is still there on the reopened device, and it works.
+      await B.page.getByTestId('conversation').click();
+      await B.page.getByTestId('past-item').first().waitFor({ timeout: 10_000 });
+      assert.match(await B.page.getByTestId('past').innerText(), /primeira mensagem/);
+      await A.page.getByLabel('Voltar').click(); // A was still inside the old conversation
+      await A.page.getByTestId('conversation').click();
+      await sendText(A.page, B.page, 'voltou sem QR');
+
+      // 2) Both apps closed and reopened.
+      const t1 = Date.now();
+      await A.page.close();
+      await B.page.close();
+      A.page = await A.context.newPage();
+      B.page = await B.context.newPage();
+      await A.page.goto(web.url);
+      await B.page.goto(web.url);
+      await reconnected(A.page);
+      await reconnected(B.page);
+      const ms2 = Date.now() - t1;
+      await A.page.getByTestId('conversation').click();
+      const pastA = await A.page.getByTestId('past').innerText();
+      assert.match(pastA, /primeira mensagem/);
+      assert.match(pastA, /voltou sem QR/);
+      report.push(`[e2e] remembered device: app closed & reopened → reconnected without code in ${(ms1 / 1000).toFixed(1)} s (verified); both reopened → ${(ms2 / 1000).toFixed(1)} s; conversation kept`);
+    } catch (e) {
+      await dumpDiagnostics('remembered-device test failed', A, B);
+      throw e;
+    } finally {
+      await A.close();
+      await B.close();
     }
   });
 

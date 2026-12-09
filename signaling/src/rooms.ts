@@ -19,6 +19,8 @@ interface Peer {
 interface Room {
   id: string;
   code: string | null;
+  /** Rendezvous key while the room waits for the second remembered device. */
+  meetKey: string | null;
   codeExpiresAt: number;
   createdAt: number;
   peers: Map<string, Peer>;
@@ -52,6 +54,7 @@ export type JoinResult = 'ok' | 'not_found' | 'expired' | 'full';
 export class RoomManager {
   private rooms = new Map<string, Room>();
   private codes = new Map<string, string>(); // code -> roomId
+  private meets = new Map<string, string>(); // meet key -> roomId (one waiting device)
 
   constructor(private readonly opt: RoomOptions) {}
 
@@ -79,7 +82,7 @@ export class RoomManager {
       conn.send({ t: 'error', code: 'server_busy' });
       return false;
     }
-    const room: Room = { id: b64(12), code, codeExpiresAt: now + this.opt.codeTtlMs, createdAt: now, peers: new Map() };
+    const room: Room = { id: b64(12), code, meetKey: null, codeExpiresAt: now + this.opt.codeTtlMs, createdAt: now, peers: new Map() };
     const peer: Peer = { id: b64(9), token: b64(24), conn, disconnectedAt: null };
     room.peers.set(peer.id, peer);
     this.rooms.set(room.id, room);
@@ -110,6 +113,44 @@ export class RoomManager {
     conn.send({ t: 'joined', roomId: room.id, peerId: peer.id, token: peer.token, ice: this.opt.iceServers() });
     this.other(room, peer.id)?.conn?.send({ t: 'peer-joined' });
     return 'ok';
+  }
+
+  /**
+   * Rendezvous for two devices that paired before. The key is derived from a
+   * secret only they hold; the server never sees the secret. The first device
+   * waits in a fresh room; the second joins it, and the key is released.
+   */
+  meet(conn: Conn, key: string, now = Date.now()): boolean {
+    this.detach(conn, now);
+    const waitingId = this.meets.get(key);
+    const waiting = waitingId ? this.rooms.get(waitingId) : undefined;
+    const host = waiting ? [...waiting.peers.values()][0] : undefined;
+    if (waiting && host?.conn && host.conn !== conn && waiting.peers.size === 1) {
+      const peer: Peer = { id: b64(9), token: b64(24), conn, disconnectedAt: null };
+      waiting.peers.set(peer.id, peer);
+      this.meets.delete(key);
+      waiting.meetKey = null;
+      conn.roomId = waiting.id;
+      conn.peerId = peer.id;
+      conn.send({ t: 'joined', roomId: waiting.id, peerId: peer.id, token: peer.token, ice: this.opt.iceServers() });
+      host.conn.send({ t: 'peer-joined' });
+      return true;
+    }
+    // Stale waiting room (its device went away): replace it.
+    if (waiting) this.deleteRoom(waiting);
+    if (this.rooms.size >= this.opt.maxRooms) {
+      conn.send({ t: 'error', code: 'server_busy' });
+      return false;
+    }
+    const room: Room = { id: b64(12), code: null, meetKey: key, codeExpiresAt: 0, createdAt: now, peers: new Map() };
+    const peer: Peer = { id: b64(9), token: b64(24), conn, disconnectedAt: null };
+    room.peers.set(peer.id, peer);
+    this.rooms.set(room.id, room);
+    this.meets.set(key, room.id);
+    conn.roomId = room.id;
+    conn.peerId = peer.id;
+    conn.send({ t: 'waiting', roomId: room.id, peerId: peer.id, token: peer.token, ice: this.opt.iceServers() });
+    return true;
   }
 
   resume(conn: Conn, roomId: string, peerId: string, token: string): boolean {
@@ -157,6 +198,11 @@ export class RoomManager {
     const room = conn.roomId ? this.rooms.get(conn.roomId) : undefined;
     const peer = room && conn.peerId ? room.peers.get(conn.peerId) : undefined;
     if (!room || !peer || peer.conn !== conn) return;
+    if (room.meetKey) {
+      // Nobody else was there yet: a waiting room has nothing to resume.
+      this.deleteRoom(room);
+      return;
+    }
     peer.conn = null;
     peer.disconnectedAt = now;
     this.other(room, peer.id)?.conn?.send({ t: 'peer-left', temporary: true });
@@ -179,6 +225,8 @@ export class RoomManager {
 
   private deleteRoom(room: Room) {
     this.expireCode(room);
+    if (room.meetKey && this.meets.get(room.meetKey) === room.id) this.meets.delete(room.meetKey);
+    room.meetKey = null;
     this.rooms.delete(room.id);
   }
 

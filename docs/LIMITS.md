@@ -17,6 +17,13 @@ Tudo o que é "dependente de versão" é **detectado em tempo de execução** pe
 | Leitor de QR | Nativo (AVFoundation) | Câmera via `getUserMedia` (requer HTTPS) | Câmera (HTTPS) |
 | Receber de outros apps | Share Extension → caixa de entrada | Não | Não |
 
+## Aparelhos lembrados e conversas
+
+- Depois do primeiro pareamento, os dois aparelhos guardam (só localmente) um segredo compartilhado. Ao abrir o app, ele procura o último aparelho automaticamente — **sem QR nem código**.
+- **Não há entrega offline.** Não existe servidor que guarde mensagens: a conexão é direta entre os aparelhos, então **os dois apps precisam estar abertos ao mesmo tempo** para enviar/receber. Com o outro app fechado, a conversa mostra "Aguardando…" e conecta sozinha assim que ele abrir.
+- A conversa (mensagens e arquivos recebidos/enviados) fica no histórico do próprio aparelho e aparece mesmo offline. Apagar o histórico ou os dados do site/app apaga também o aparelho lembrado (será preciso parear por QR de novo).
+- "Esquecer" um aparelho em Ajustes remove o segredo localmente.
+
 ## iOS: segundo plano e suspensão
 
 - O iOS **suspende** apps e páginas que vão para segundo plano. WebRTC não é um modo de segundo plano permitido (não há `UIBackgroundModes` legítimo para transferência P2P genérica — usar áudio/VoIP como truque viola as regras da App Store).

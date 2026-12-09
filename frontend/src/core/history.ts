@@ -19,6 +19,8 @@ export interface HistoryEntry {
   status: 'completed' | 'failed' | 'canceled' | 'rejected';
   at: number;
   peerName: string;
+  /** Stable id of the other device (conversation key); absent on older entries. */
+  peerDevice?: string;
   sha256?: string;
   /** Only persistent stores are recorded (blobs die with the page). */
   store?: Exclude<StoredRef, { kind: 'blob' }>;
@@ -63,7 +65,7 @@ export function subscribeHistory(fn: Listener): () => void {
   return () => listeners.delete(fn);
 }
 
-export function recordTransfer(t: Transfer, peerName: string): void {
+export function recordTransfer(t: Transfer, peerName: string, peerDevice?: string): void {
   if (t.status === 'active' || t.status === 'paused' || t.status === 'awaiting' || t.status === 'request' || t.status === 'interrupted') return;
   const status = t.status;
   const entries: HistoryEntry[] = t.items.map((it) => {
@@ -74,6 +76,7 @@ export function recordTransfer(t: Transfer, peerName: string): void {
       status: it.status === 'done' ? 'completed' : status === 'completed' ? 'failed' : status,
       at: t.endedAt ?? Date.now(),
       peerName,
+      ...(peerDevice ? { peerDevice } : {}),
     } as const;
     if (it.meta.kind === 'text') {
       return { ...base, kind: 'text', name: 'Mensagem', size: it.meta.length, mime: 'text/plain', text: (it.text ?? it.meta.preview).slice(0, MAX_TEXT) };
@@ -91,4 +94,18 @@ export function removeHistoryEntry(id: string): void {
 
 export function clearHistory(): void {
   persist([]);
+}
+
+/** Entries of the conversation with a device, oldest first. Older entries (before
+ * device ids existed) are matched by the device's name. */
+export function conversationWith(device: string, name?: string): HistoryEntry[] {
+  return loadHistory()
+    .filter((e) => (e.peerDevice ? e.peerDevice === device : !!name && e.peerName === name))
+    .slice()
+    .reverse();
+}
+
+/** Most recent entry of the conversation with a device. */
+export function lastEntryWith(device: string, name?: string): HistoryEntry | undefined {
+  return loadHistory().find((e) => (e.peerDevice ? e.peerDevice === device : !!name && e.peerName === name));
 }
