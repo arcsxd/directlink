@@ -1,0 +1,24 @@
+# coturn — minimal secure config for DirectLink (TURN REST API / ephemeral credentials)
+# Install: apt install coturn  |  docs: https://github.com/coturn/coturn
+listening-port=3478
+tls-listening-port=5349
+fingerprint
+use-auth-secret
+# Same value as TURN_SECRET on the signaling server (generate: openssl rand -hex 32)
+static-auth-secret=CHANGE_ME
+realm=turn.example.com
+# TLS for turns: (e.g. Let's Encrypt)
+cert=/etc/letsencrypt/live/turn.example.com/fullchain.pem
+pkey=/etc/letsencrypt/live/turn.example.com/privkey.pem
+# Relay ports — open them in the firewall (UDP)
+min-port=49160
+max-port=49200
+# Security hardening
+no-cli
+no-multicast-peers
+denied-peer-ip=10.0.0.0-10.255.255.255
+denied-peer-ip=172.16.0.0-172.31.255.255
+denied-peer-ip=192.168.0.0-192.168.255.255
+denied-peer-ip=127.0.0.0-127.255.255.255
+user-quota=12
+total-quota=1200

@@ -1,0 +1,27 @@
+{
+  "name": "@directlink/signaling",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "DirectLink WebSocket signaling server (WebRTC session brokering only — never stores files or messages).",
+  "main": "dist/server.js",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "esbuild src/index.ts --bundle --platform=node --target=node20 --format=esm --external:ws --outfile=dist/server.js",
+    "start": "node dist/server.js",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "@directlink/shared": "*",
+    "@types/node": "^22.15.0",
+    "@types/ws": "^8.18.1",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.20.6",
+    "typescript": "~5.9.3",
+    "vitest": "^5.1.2"
+  }
+}
