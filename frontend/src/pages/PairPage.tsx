@@ -4,7 +4,7 @@ import { store, useApp } from '../hooks/store.ts';
 import { copyText, readClipboard, scanQrNative, shareText } from '../core/actions.ts';
 import { isNativeApp } from '../native/bridge.ts';
 import { QRCodeView, QRScanner } from '../components/QR.tsx';
-import { Button, Card, Header, cx } from '../components/UI.tsx';
+import { Button, Card, Header, Segmented } from '../components/UI.tsx';
 import { IconAlert, IconCamera, IconCopy, IconKeypad, IconLink, IconQr, IconShare, IconShield } from '../components/Icons.tsx';
 import { CONN_LABEL } from './HomePage.tsx';
 
@@ -18,29 +18,6 @@ function useCountdown(until?: number) {
   if (!until) return null;
   const s = Math.max(0, Math.round((until - now) / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-}
-
-function Segmented({ value, onChange }: { value: 'show' | 'join'; onChange: (v: 'show' | 'join') => void }) {
-  return (
-    <div className="grid grid-cols-2 rounded-2xl bg-surface-2 p-1">
-      {(
-        [
-          ['show', 'Mostrar código', <IconQr key="i" size={17} />],
-          ['join', 'Inserir código', <IconKeypad key="k" size={17} />],
-        ] as const
-      ).map(([v, label, icon]) => (
-        <button
-          key={v}
-          onClick={() => onChange(v)}
-          data-testid={`tab-${v}`}
-          className={cx('press flex h-10 items-center justify-center gap-1.5 rounded-xl text-[14px] font-semibold', value === v ? 'bg-surface text-ink shadow-sm' : 'text-ink-2')}
-        >
-          {icon}
-          {label}
-        </button>
-      ))}
-    </div>
-  );
 }
 
 function Connecting({ text }: { text: string }) {
@@ -197,7 +174,14 @@ export function PairPage() {
             ? 'No outro aparelho, abra o DirectLink e escaneie este QR Code (ou digite o código).'
             : 'Digite o código ou escaneie o QR Code mostrado no outro aparelho.'}
         </p>
-        <Segmented value={mode} onChange={(m) => store.setPairMode(m)} />
+        <Segmented
+          value={mode}
+          onChange={(m) => store.setPairMode(m)}
+          options={[
+            { value: 'show', label: 'Mostrar código', icon: <IconQr size={17} />, testId: 'tab-show' },
+            { value: 'join', label: 'Inserir código', icon: <IconKeypad size={17} />, testId: 'tab-join' },
+          ]}
+        />
         {mode === 'show' ? <ShowCode /> : <JoinCode />}
       </div>
     </div>

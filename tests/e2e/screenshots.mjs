@@ -15,7 +15,17 @@ const files = await makeFixtures();
 async function run(scheme) {
   const A = await launchDevice('iPhone de Ana', signaling.url, { scale: 2, colorScheme: scheme });
   const B = await launchDevice('iPhone de Bruno', signaling.url, { scale: 2, colorScheme: scheme });
-  const shot = (dev, name) => dev.page.waitForFunction(() => !document.querySelector('[role=status]'), null, { timeout: 8000 }).catch(() => {}).then(() => dev.page.screenshot({ path: join(out, `${scheme}-${name}.png`), animations: 'disabled' }));
+  // Wait for toasts to go away and for any screen transition to finish (the
+  // rendered screen trails the store by one view transition).
+  const settled = (dev) =>
+    dev.page
+      .waitForFunction(
+        () => !document.querySelector('[role=status]') && document.querySelector('main')?.dataset.screen === window.__directlink.state.screen && !document.documentElement.dataset.nav,
+        null,
+        { timeout: 8000 },
+      )
+      .catch(() => {});
+  const shot = (dev, name) => settled(dev).then(() => dev.page.screenshot({ path: join(out, `${scheme}-${name}.png`), animations: 'disabled' }));
   try {
     await A.page.goto(web.url);
     await shot(A, '1-inicio');

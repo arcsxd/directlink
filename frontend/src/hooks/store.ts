@@ -176,8 +176,13 @@ class AppStore {
   updateSettings(settings: Settings) {
     saveSettings(settings);
     this.session.updateSettings(settings);
-    applyTheme(settings.theme);
+    const themeChanged = settings.theme !== this.state.settings.theme;
     this.set({ settings });
+    const doc = document as Document & { startViewTransition?: (cb: () => void) => unknown };
+    const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    // Crossfade the whole page when the theme flips (falls back to an instant switch).
+    if (themeChanged && doc.startViewTransition && !calm) doc.startViewTransition(() => applyTheme(settings.theme));
+    else applyTheme(settings.theme);
   }
 
   addCompose(sources: FileSource[]) {

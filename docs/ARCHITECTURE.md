@@ -99,7 +99,7 @@ O `Session` mantém em memória um registro curto de eventos de conexão (sem co
 
 1. **Buffer local**: o emissor só envia enquanto `bufferedAmount < 4 MB` e acorda com `bufferedamountlow` (limiar 1 MB), com verificação periódica de segurança.
 2. **Janela de confirmação**: o emissor não fica mais de 32 MB à frente do último `ack`. O `ack` só é enviado depois que o bloco foi **gravado** — se o disco do receptor for lento, o emissor espera, e a memória não cresce.
-3. O tamanho do bloco é `min(configuração, maxChunk do par, sctp.maxMessageSize − 16)`.
+3. O tamanho do bloco é `min(padrão de 64 KB, maxChunk do par, sctp.maxMessageSize − 16)` (não é mais ajustável pela interface).
 
 ### Integridade
 

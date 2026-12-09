@@ -150,7 +150,7 @@ npm run dev          # sinalização em :8787 + frontend em :5173
 
 Abra `http://localhost:5173` em duas abas/navegadores para testar no computador.
 
-**Testar com iPhones na mesma rede:** o Safari só libera câmera e alguns recursos em HTTPS. Para o fluxo completo use o app iOS apontando para o servidor de desenvolvimento, ou exponha o frontend e a sinalização com HTTPS (por exemplo com um túnel) e configure a URL `wss://` em **Ajustes › Rede**. Sem HTTPS, o pareamento por código e as transferências funcionam, mas o leitor de QR pela câmera do navegador não.
+**Testar com iPhones na mesma rede:** o Safari só libera câmera e alguns recursos em HTTPS. Para o fluxo completo use o app iOS apontando para o servidor de desenvolvimento, ou exponha o frontend e a sinalização com HTTPS (por exemplo com um túnel) e gere o frontend com `VITE_SIGNALING_URL=wss://…` (ou abra um convite com `?s=wss://…`). Sem HTTPS, o pareamento por código e as transferências funcionam, mas o leitor de QR pela câmera do navegador não.
 
 Comandos úteis:
 
@@ -177,7 +177,7 @@ Tudo por variáveis de ambiente — **nenhum segredo no repositório**.
 | `VITE_APP_NAME` | Nome exibido (branding) |
 | `VITE_ICE_SERVERS` | JSON opcional de servidores ICE extras |
 
-O usuário também pode trocar o servidor de sinalização e adicionar servidores ICE em **Ajustes**. Nome, cores e logotipo ficam em `frontend/src/config/brand.ts`, `frontend/src/components/Logo.tsx` e `frontend/public/icon.svg` (rode `node scripts/gen-icons.mjs` para regerar os PNG do PWA e do ícone iOS).
+O servidor de sinalização e os servidores ICE vêm do build (variáveis acima); a tela de Ajustes não expõe opções técnicas. Nome, cores e logotipo ficam em `frontend/src/config/brand.ts`, `frontend/src/components/Logo.tsx` e `frontend/public/icon.svg` (rode `node scripts/gen-icons.mjs` para regerar os PNG do PWA e do ícone iOS).
 
 **Sinalização** (ver `signaling/config/.env.example`): `PORT`, `ALLOWED_ORIGINS` (**obrigatório em produção**; inclua `dlapp://localhost` para o app iOS), `TRUST_PROXY`, `CODE_LENGTH`, `CODE_TTL_SECONDS`, `RESUME_GRACE_SECONDS`, `JOIN_FAIL_LIMIT`, `CREATE_LIMIT`, `MAX_CONNECTIONS_PER_IP`, `STUN_URLS`, `TURN_URLS`, `TURN_SECRET`, `TURN_TTL_SECONDS`.
 

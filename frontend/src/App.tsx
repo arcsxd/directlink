@@ -1,4 +1,6 @@
-import { Component, useEffect, type ReactNode } from 'react';
+import { Component, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
+import type { Screen } from './hooks/store.ts';
 import { store, useApp } from './hooks/store.ts';
 import { HomePage } from './pages/HomePage.tsx';
 import { PairPage } from './pages/PairPage.tsx';
@@ -17,7 +19,7 @@ function Toasts() {
           key={t.id}
           role="status"
           className={cx(
-            'rise flex max-w-sm items-center gap-2 rounded-2xl px-4 py-2.5 text-[14px] font-medium shadow-lg backdrop-blur-xl',
+            'toast-in flex max-w-sm items-center gap-2 rounded-2xl px-4 py-2.5 text-[14px] font-medium shadow-lg backdrop-blur-xl',
             t.tone === 'error' ? 'bg-bad text-white' : t.tone === 'success' ? 'bg-ink text-canvas' : 'bg-surface text-ink ring-1 ring-line',
           )}
         >
@@ -74,23 +76,61 @@ export function App() {
   );
 }
 
+/** Navigation depth: deeper = pushed on top (slides in from the right). */
+const DEPTH: Record<Screen, number> = { home: 0, pair: 1, history: 1, settings: 1, session: 2 };
+type Nav = 'forward' | 'back' | 'fade';
+
+type VTDocument = Document & { startViewTransition?: (cb: () => void) => { finished: Promise<void> } };
+
+export function reducedMotion(): boolean {
+  return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+}
+
 function Shell() {
-  const screen = useApp((s) => s.screen);
+  const target = useApp((s) => s.screen);
   const ready = useApp((s) => s.ready);
   const fatal = useApp((s) => s.fatal);
+  // The rendered screen trails the store by one view transition, so the store
+  // stays synchronous while the DOM swap is animated.
+  const [shown, setShown] = useState(target);
+  const fallback = useRef<Nav | null>(null);
+
   useEffect(() => {
     void store.init();
   }, []);
+
+  useLayoutEffect(() => {
+    if (target === shown) return;
+    const nav: Nav = DEPTH[target] > DEPTH[shown] ? 'forward' : DEPTH[target] < DEPTH[shown] ? 'back' : 'fade';
+    const swap = () => {
+      setShown(target);
+      window.scrollTo(0, 0);
+    };
+    const doc = document as VTDocument;
+    if (doc.startViewTransition && !reducedMotion()) {
+      fallback.current = null;
+      document.documentElement.dataset.nav = nav;
+      const vt = doc.startViewTransition(() => flushSync(swap));
+      void vt.finished.finally(() => {
+        if (document.documentElement.dataset.nav === nav) delete document.documentElement.dataset.nav;
+      });
+    } else {
+      fallback.current = reducedMotion() ? null : nav;
+      swap();
+    }
+  }, [target, shown]);
+
   if (!ready) return <BootScreen />;
   if (fatal) return <FatalScreen message={fatal} />;
+  const enter = fallback.current ? `screen-${fallback.current}` : '';
   return (
     <>
-      <main key={screen} className="min-h-full" data-screen={screen}>
-        {screen === 'home' && <HomePage />}
-        {screen === 'pair' && <PairPage />}
-        {screen === 'session' && <SessionPage />}
-        {screen === 'history' && <HistoryPage />}
-        {screen === 'settings' && <SettingsPage />}
+      <main key={shown} className={cx('min-h-full', enter)} data-screen={shown}>
+        {shown === 'home' && <HomePage />}
+        {shown === 'pair' && <PairPage />}
+        {shown === 'session' && <SessionPage />}
+        {shown === 'history' && <HistoryPage />}
+        {shown === 'settings' && <SettingsPage />}
       </main>
       <Toasts />
     </>

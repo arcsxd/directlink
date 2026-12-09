@@ -36,7 +36,7 @@ Em modo `remote`, a ponte nativa só responde à origem exata de `DL_REMOTE_URL`
 
 ## Servidor de sinalização para o app
 
-Defina `VITE_SIGNALING_URL` ao rodar `npm run build:ios` (ou o usuário configura em *Ajustes › Rede*) e inclua `dlapp://localhost` em `ALLOWED_ORIGINS` do servidor. Defina também `VITE_PUBLIC_URL` com a URL do GitHub Pages para que os QR Codes/links gerados no app possam ser abertos por quem usa o Safari.
+Defina `VITE_SIGNALING_URL` ao rodar `npm run build:ios` (um convite com `?s=<wss://…>` também aponta para outro servidor) e inclua `dlapp://localhost` em `ALLOWED_ORIGINS` do servidor. Defina também `VITE_PUBLIC_URL` com a URL do GitHub Pages para que os QR Codes/links gerados no app possam ser abertos por quem usa o Safari.
 
 ## Recursos nativos (NativeBridge)
 

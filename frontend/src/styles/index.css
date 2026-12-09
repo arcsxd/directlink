@@ -23,6 +23,8 @@
 
   --radius-card: 22px;
   --ease-ios: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.34, 1.36, 0.64, 1);
 }
 
 .dark {
@@ -39,6 +41,12 @@ html,
 body,
 #root {
   height: 100%;
+}
+
+/* No zoom: double-tap zoom is disabled by touch-action; pinch is blocked in main.tsx. */
+html {
+  touch-action: manipulation;
+  -webkit-text-size-adjust: 100%;
 }
 
 body {
@@ -66,11 +74,23 @@ button {
 }
 
 .press {
-  transition: transform 160ms var(--ease-ios), opacity 160ms var(--ease-ios), background-color 200ms;
+  transition:
+    transform 420ms var(--ease-spring),
+    opacity 300ms var(--ease-ios),
+    background-color 200ms;
 }
 .press:active {
-  transform: scale(0.97);
-  opacity: 0.85;
+  transform: scale(0.96);
+  opacity: 0.88;
+  transition-duration: 90ms;
+}
+
+.toggle-knob {
+  transition: transform 380ms var(--ease-spring);
+}
+
+.seg-indicator {
+  transition: transform 420ms var(--ease-spring);
 }
 
 .accent-gradient {
@@ -80,7 +100,7 @@ button {
 @keyframes rise {
   from {
     opacity: 0;
-    transform: translateY(10px);
+    transform: translateY(12px) scale(0.985);
   }
   to {
     opacity: 1;
@@ -88,7 +108,144 @@ button {
   }
 }
 .rise {
-  animation: rise 360ms var(--ease-ios) both;
+  animation: rise 460ms var(--ease-out-expo) both;
+}
+
+/* Bottom sheet */
+@keyframes sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: none;
+  }
+}
+@keyframes sheet-out {
+  from {
+    transform: none;
+  }
+  to {
+    transform: translateY(100%);
+  }
+}
+.sheet-in {
+  animation: sheet-in 460ms var(--ease-ios) backwards;
+  transition: transform 380ms var(--ease-ios);
+}
+.sheet-out {
+  animation: sheet-out 280ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
+.fade-in {
+  animation: fade-in 300ms var(--ease-ios) both;
+}
+.fade-out {
+  animation: fade-out 280ms var(--ease-ios) both;
+}
+
+/* Toasts */
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-14px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.toast-in {
+  animation: toast-in 480ms var(--ease-spring) both;
+}
+
+/* Screen transitions — View Transitions API (Safari 18+, Chromium).
+ * Forward: the new screen slides in from the right over the old one, which
+ * drifts left and dims; back is the mirror image. Same depth: crossfade. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 440ms;
+  animation-timing-function: var(--ease-ios);
+  mix-blend-mode: normal;
+}
+html[data-nav='forward']::view-transition-old(root) {
+  animation-name: vt-push-out;
+}
+html[data-nav='forward']::view-transition-new(root) {
+  animation-name: vt-push-in;
+}
+html[data-nav='back']::view-transition-old(root) {
+  animation-name: vt-pop-out;
+  z-index: 2;
+}
+html[data-nav='back']::view-transition-new(root) {
+  animation-name: vt-pop-in;
+}
+@keyframes vt-push-in {
+  from {
+    transform: translateX(100%);
+    box-shadow: -12px 0 32px rgb(0 0 0 / 0.12);
+  }
+  to {
+    box-shadow: -12px 0 32px rgb(0 0 0 / 0);
+  }
+}
+@keyframes vt-push-out {
+  to {
+    transform: translateX(-28%);
+    opacity: 0.6;
+  }
+}
+@keyframes vt-pop-out {
+  from {
+    box-shadow: -12px 0 32px rgb(0 0 0 / 0.12);
+  }
+  to {
+    transform: translateX(100%);
+    box-shadow: -12px 0 32px rgb(0 0 0 / 0);
+  }
+}
+@keyframes vt-pop-in {
+  from {
+    transform: translateX(-28%);
+    opacity: 0.6;
+  }
+}
+
+/* Fallback when View Transitions are unavailable (older iOS): entrance only. */
+@keyframes screen-forward {
+  from {
+    opacity: 0;
+    transform: translateX(32px);
+  }
+}
+@keyframes screen-back {
+  from {
+    opacity: 0;
+    transform: translateX(-32px);
+  }
+}
+@keyframes screen-fade {
+  from {
+    opacity: 0;
+  }
+}
+.screen-forward {
+  animation: screen-forward 380ms var(--ease-out-expo) both;
+}
+.screen-back {
+  animation: screen-back 380ms var(--ease-out-expo) both;
+}
+.screen-fade {
+  animation: screen-fade 300ms var(--ease-ios) both;
 }
 
 @keyframes pulse-ring {
@@ -141,7 +298,10 @@ button {
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
-  *::after {
+  *::after,
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
     animation-duration: 1ms !important;
     transition-duration: 1ms !important;
   }
