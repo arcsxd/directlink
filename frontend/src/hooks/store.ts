@@ -114,10 +114,17 @@ class AppStore {
       this.set(patch);
     });
     s.on('request', () => {
-      if (this.state.screen !== 'session') this.toast('Nova solicitação de transferência', 'info');
+      if (this.state.screen !== 'session' && !this.state.settings.autoAccept) this.toast('Nova solicitação de transferência', 'info');
     });
     s.on('finished', (t) => {
-      if (t.status === 'completed') this.toast(t.direction === 'in' ? 'Recebido e verificado (SHA-256)' : 'Enviado com sucesso', 'success');
+      if (t.status === 'completed') {
+        const textOnly = t.items.every((i) => i.meta.kind === 'text');
+        if (textOnly && t.direction === 'in') {
+          if (this.state.screen !== 'session') this.toast(`Nova mensagem de ${this.state.session.peer?.name ?? 'outro aparelho'}`, 'info');
+        } else if (!textOnly || this.state.screen !== 'session') {
+          this.toast(t.direction === 'in' ? 'Recebido e verificado (SHA-256)' : 'Enviado com sucesso', 'success');
+        }
+      }
       else if (t.status === 'failed') this.toast(t.error ?? 'Falha na transferência', 'error');
       else if (t.status === 'rejected' && t.direction === 'out') this.toast('O destinatário recusou a transferência', 'info');
     });

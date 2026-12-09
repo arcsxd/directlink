@@ -20,6 +20,7 @@ Nada é simulado na conexão: sobem o **servidor de sinalização real** (proces
 | Primeira mensagem do canal perdida (corrida vista no CI, reproduzida descartando-a no anfitrião) | Handshake se recupera com o reenvio do `hello`; mensagem seguinte entregue |
 | Abertura com API de armazenamento que nunca responde (modo Tela de Início simulado) | App aparece em < 3 s com OPFS desativado; nunca tela vazia |
 | Aparelho lembrado: fechar e reabrir o app de um lado; depois fechar os dois e reabrir | Reconecta **sem código** (sala `meet`), estado verificado, conversa anterior visível e nova mensagem nos dois sentidos |
+| Aceite automático + notificação em segundo plano | Texto e PDF recebidos sem toque (SHA-256 confere); com a página oculta, o app chama a API de notificação com o nome do remetente e o conteúdo; em primeiro plano, nenhuma notificação. (O banner do sistema em si não é observável no navegador headless.) |
 | Resposta no sentido inverso | Texto recebido e exibido |
 | Recusa | Emissor vê "recusado" |
 | Pausa pelo receptor | Emissor para de enviar (bytes enviados não mudam) e retoma |
@@ -72,6 +73,12 @@ Use **dois iPhones físicos**. Anote modelo, versão do iOS, rede, rota exibida 
 - [ ] Fechar os dois apps e reabrir → reconectam sozinhos
 - [ ] Com o outro app fechado → conversa mostra "Aguardando…" e conecta quando ele abrir
 - [ ] Ajustes → Esquecer → volta a exigir QR
+
+### Recebimento automático e notificações
+
+- [ ] Enviar mensagem e foto: chegam sem pedir confirmação
+- [ ] Ajustes → desligar "Aceitar automaticamente" → volta a pedir Aceitar/Recusar
+- [ ] Ativar Notificações (aceitar a permissão), sair do app e receber uma mensagem logo em seguida → aparece a notificação; tocar nela abre o app
 
 ### Transferência
 

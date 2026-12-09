@@ -56,6 +56,9 @@ export interface NativeMethods {
   'file.export': [{ id: string }, { completed: boolean }];
   'share.text': [{ text: string }, { completed: boolean }];
   'inbox.take': [Record<string, never>, NativeFileDescriptor[]];
+  'app.stayConnected': [{ on: boolean }, null];
+  'notify.permission': [{ request: boolean }, 'granted' | 'denied' | 'default'];
+  'notify.show': [{ title: string; body: string; tag: string }, null];
 }
 
 export type NativeMethod = keyof NativeMethods;

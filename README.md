@@ -54,7 +54,8 @@ Todas as telas, nos temas claro e escuro, estão em [`docs/screenshots`](docs/sc
 - Qualquer formato: JPG, PNG, HEIC, WebP, GIF, MP4, MOV/HEVC, áudio, PDF, DOC(X), XLS(X), PPT(X), ZIP, RAR, TXT, CSV, código, binários, extensões personalizadas. Não há lista de tipos permitidos: tudo é transferido como bytes.
 - Vários arquivos + mensagem no mesmo envio; envio nos dois sentidos na mesma sessão.
 - Mensagens: textos curtos e longos (acima de 32 mil caracteres viram `.txt` automaticamente), links clicáveis, código em fonte monoespaçada, copiar/compartilhar.
-- O destinatário **aceita ou recusa** cada envio antes de qualquer byte de arquivo ser transmitido.
+- Recebimento automático de aparelhos pareados (padrão) ou, se preferir, o destinatário **aceita ou recusa** cada envio antes de qualquer byte ser transmitido (Ajustes → Aceitar automaticamente).
+- Notificação local quando algo chega com o app em segundo plano (opcional; veja os limites do iOS em [docs/LIMITS.md](docs/LIMITS.md)).
 - Progresso em tempo real: porcentagem, velocidade, enviado/confirmado/recebido, tempo restante, estado e rota da conexão (rede local, P2P direto ou via TURN).
 - Pausar/continuar e cancelar por qualquer um dos lados.
 
@@ -229,7 +230,7 @@ Resumo (detalhes e limitações em [docs/SECURITY.md](docs/SECURITY.md)):
 - Todo o conteúdo trafega cifrado ponta a ponta por **DTLS** (WebRTC); servidores TURN só veem dados cifrados.
 - O **servidor de sinalização não é confiável por design**: a chave secreta do QR/link autentica as impressões digitais DTLS (HMAC-SHA256); no código numérico, os **emojis de segurança** permitem verificação humana. Falha de verificação encerra a conexão.
 - Códigos temporários, de uso único, com limite de tentativas; tokens de retomada secretos; allowlist de origem; limites de mensagens e conexões.
-- O destinatário precisa **aceitar** cada envio; todas as mensagens do par são validadas.
+- Só aparelhos pareados podem enviar; o aceite manual de cada envio é opcional (Ajustes). Todas as mensagens do par são validadas.
 - SHA-256 por arquivo; arquivo corrompido é descartado.
 - `NativeBridge`: só aceita chamadas do frame principal da origem do app, métodos em lista branca e parâmetros validados; o JavaScript nunca manipula caminhos de arquivo.
 - Sem contas, sem analytics, sem armazenamento em nuvem; histórico apenas local.

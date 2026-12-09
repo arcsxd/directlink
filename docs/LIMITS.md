@@ -24,6 +24,13 @@ Tudo o que é "dependente de versão" é **detectado em tempo de execução** pe
 - A conversa (mensagens e arquivos recebidos/enviados) fica no histórico do próprio aparelho e aparece mesmo offline. Apagar o histórico ou os dados do site/app apaga também o aparelho lembrado (será preciso parear por QR de novo).
 - "Esquecer" um aparelho em Ajustes remove o segredo localmente.
 
+## Notificações
+
+- Opcionais (Ajustes → Notificações). São **notificações locais** geradas pelo próprio app quando algo chega com ele em segundo plano — não há servidor de push.
+- PWA no iPhone: só com o app adicionado à Tela de Início, iOS 16.4+. O iOS suspende o web app poucos segundos depois que você sai dele; daí em diante nada chega (nem notificação) até reabrir.
+- App iOS nativo: com notificações ligadas e um aparelho conectado, o app pede ao iOS o tempo extra de segundo plano (~30 s) para continuar recebendo e notificando; depois disso também é suspenso.
+- Avisar com o app totalmente fechado exigiria Web Push/APNs via servidor (chaves VAPID/APNs) e ainda assim a entrega só acontece com os dois apps abertos.
+
 ## iOS: segundo plano e suspensão
 
 - O iOS **suspende** apps e páginas que vão para segundo plano. WebRTC não é um modo de segundo plano permitido (não há `UIBackgroundModes` legítimo para transferência P2P genérica — usar áudio/VoIP como truque viola as regras da App Store).

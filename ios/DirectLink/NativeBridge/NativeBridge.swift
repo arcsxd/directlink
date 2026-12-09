@@ -1,4 +1,5 @@
 import UIKit
+import UserNotifications
 import WebKit
 
 /// JavaScript ⇄ Swift bridge.
@@ -23,6 +24,8 @@ final class NativeBridge: NSObject, WKScriptMessageHandlerWithReply {
     private let shareService = ShareService()
     private let io = DispatchQueue(label: "app.directlink.bridge.io", qos: .userInitiated)
     private var busy = false
+    /// Connected to a peer with notifications on: keep running briefly in the background.
+    private var stayConnected = false
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
 
     init(webView: WKWebView, presenter: WebViewController, config: AppConfig) {
@@ -72,7 +75,7 @@ final class NativeBridge: NSObject, WKScriptMessageHandlerWithReply {
 
     func appStateChanged(_ state: String) {
         emit("app.state", ["state": state])
-        if state == "background", busy { beginBackgroundTask() }
+        if state == "background", busy || stayConnected { beginBackgroundTask() }
         if state == "active" {
             endBackgroundTask()
             let count = store.inboxCount()
@@ -125,6 +128,30 @@ final class NativeBridge: NSObject, WKScriptMessageHandlerWithReply {
             return nil
         case "app.backgroundTask":
             if try r.bool("begin") { beginBackgroundTask() } else { endBackgroundTask() }
+            return nil
+        case "app.stayConnected":
+            stayConnected = try r.bool("on")
+            return nil
+        case "notify.permission":
+            let center = UNUserNotificationCenter.current()
+            var status = await center.notificationSettings().authorizationStatus
+            if try r.bool("request"), status == .notDetermined {
+                _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
+                status = await center.notificationSettings().authorizationStatus
+            }
+            switch status {
+            case .authorized, .provisional, .ephemeral: return "granted"
+            case .denied: return "denied"
+            default: return "default"
+            }
+        case "notify.show":
+            // Only raised by the web app while it is in the background.
+            let content = UNMutableNotificationContent()
+            content.title = try r.string("title", max: 120)
+            content.body = try r.string("body", max: 400)
+            content.sound = .default
+            let tag = try r.string("tag", max: 64)
+            try await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: tag, content: content, trigger: nil))
             return nil
         case "app.openExternal":
             guard let url = URL(string: try r.string("url", max: 2048)), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {

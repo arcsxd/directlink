@@ -12,6 +12,10 @@ export interface Settings {
   keepAwake: boolean;
   /** Extra ICE servers (JSON) — appended to the ones provided by the signaling server. */
   extraIce: string;
+  /** Accept incoming messages and files without asking (the pairing is the consent). */
+  autoAccept: boolean;
+  /** Show a system notification when something arrives while the app is in the background. */
+  notify: boolean;
 }
 
 const KEY = 'directlink.settings.v1';
@@ -34,6 +38,8 @@ export function loadSettings(): Settings {
     theme: 'system',
     keepAwake: true,
     extraIce: '',
+    autoAccept: true,
+    notify: false,
   };
   try {
     const raw = localStorage.getItem(KEY);

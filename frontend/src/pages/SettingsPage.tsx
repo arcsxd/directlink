@@ -4,6 +4,8 @@ import type { Theme } from '../core/settings.ts';
 import { loadPeers, subscribePeers, type KnownPeer } from '../core/devices.ts';
 import { formatDateTime } from '../core/format.ts';
 import { brand } from '../config/brand.ts';
+import { notifyPermission, notifySupported } from '../core/notify.ts';
+import { isNativeApp } from '../native/bridge.ts';
 import { Button, Card, Header, SectionTitle, Segmented, Sheet, cx } from '../components/UI.tsx';
 
 function Row({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
@@ -18,11 +20,12 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
   );
 }
 
-function Toggle({ on, onChange }: { on: boolean; onChange: (v: boolean) => void }) {
+function Toggle({ on, onChange, testId }: { on: boolean; onChange: (v: boolean) => void; testId?: string }) {
   return (
     <button
       role="switch"
       aria-checked={on}
+      data-testid={testId}
       onClick={() => onChange(!on)}
       className={cx('relative h-[31px] w-[51px] shrink-0 rounded-full transition-colors duration-300', on ? 'bg-ok' : 'bg-surface-2 ring-1 ring-line')}
     >
@@ -36,6 +39,26 @@ export function SettingsPage() {
   const update = (patch: Partial<typeof settings>) => store.updateSettings({ ...settings, ...patch });
   const peers = useSyncExternalStore(subscribePeers, loadPeers);
   const [forget, setForget] = useState<KnownPeer | null>(null);
+  const [notifyHint, setNotifyHint] = useState<string | null>(null);
+  const standalone = isNativeApp() || window.matchMedia?.('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true;
+
+  const toggleNotify = async (v: boolean) => {
+    if (!v) {
+      setNotifyHint(null);
+      return update({ notify: false });
+    }
+    if (!notifySupported()) {
+      setNotifyHint(standalone ? 'Este aparelho não oferece notificações para o app.' : 'No iPhone, as notificações só funcionam com o DirectLink adicionado à Tela de Início (iOS 16.4 ou mais recente).');
+      return;
+    }
+    const p = await notifyPermission(true);
+    if (p === 'granted') {
+      setNotifyHint(null);
+      update({ notify: true });
+    } else {
+      setNotifyHint('Permissão negada. Ative em Ajustes do iPhone → Notificações → DirectLink.');
+    }
+  };
 
   return (
     <div className="mx-auto flex min-h-full max-w-md flex-col">
@@ -67,6 +90,22 @@ export function SettingsPage() {
           </Row>
           <Row label="Manter tela ativa" hint="Evita que o iPhone bloqueie a tela durante transferências (o iOS pode suspender a conexão em segundo plano).">
             <Toggle on={settings.keepAwake} onChange={(v) => update({ keepAwake: v })} />
+          </Row>
+        </Card>
+
+        <SectionTitle>Recebimento</SectionTitle>
+        <Card className="divide-y divide-line">
+          <Row label="Aceitar automaticamente" hint="Mensagens e arquivos dos aparelhos conectados chegam sem pedir confirmação. Desative para aprovar cada envio.">
+            <Toggle on={settings.autoAccept} onChange={(v) => update({ autoAccept: v })} testId="toggle-auto-accept" />
+          </Row>
+          <Row
+            label="Notificações"
+            hint={
+              notifyHint ??
+              'Avisa quando algo chega com o app em segundo plano. O iPhone suspende o app pouco depois de você sair dele; a partir daí nada chega até reabrir (a conexão é direta entre os aparelhos).'
+            }
+          >
+            <Toggle on={settings.notify} onChange={(v) => void toggleNotify(v)} testId="toggle-notify" />
           </Row>
         </Card>
 

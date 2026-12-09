@@ -238,6 +238,55 @@ describe('DirectLink end-to-end (two browsers, real WebRTC)', () => {
     }
   });
 
+  it('auto-accepts messages and files without a tap and notifies while in the background', async () => {
+    const A = await launchDevice('A', signaling.url, { autoAccept: true, notify: true });
+    const B = await launchDevice('B', signaling.url);
+    try {
+      // Record what the app hands to the system notification API (the OS banner itself
+      // cannot be observed from a headless browser).
+      await A.context.addInitScript(() => {
+        window.__notes = [];
+        const N = function (title, o) {
+          window.__notes.push({ title, body: o?.body ?? '' });
+        };
+        N.permission = 'granted';
+        N.requestPermission = async () => 'granted';
+        window.Notification = N;
+      });
+      await pairWithCode(A, B, web.url);
+      await A.page.evaluate(() => Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }));
+
+      await sendFiles(B.page, [], 'Mensagem sem confirmação');
+      await waitTransfer(A.page, (t) => t.direction === 'in' && t.status === 'completed' && t.items.some((i) => i.text === 'Mensagem sem confirmação'), 15_000);
+      const pdfHash = await sha256File(files.pdf);
+      await sendFiles(B.page, [files.pdf]);
+      const tid = await waitTransfer(A.page, (t) => t.direction === 'in' && t.status === 'completed' && t.items.some((i) => i.meta.kind === 'file'), 30_000);
+      assert.equal((await transferState(A.page, tid)).items[0].sha256, pdfHash);
+      assert.equal(await A.page.getByTestId('accept').count(), 0, 'no accept prompt expected');
+
+      const notes = await A.page.evaluate(() => window.__notes);
+      const pdfName = basename(files.pdf);
+      assert.ok(notes.some((n) => n.title === 'B' && n.body === 'Mensagem sem confirmação'), JSON.stringify(notes));
+      assert.ok(notes.some((n) => n.title === 'B' && n.body === `Recebido: ${pdfName}`), JSON.stringify(notes));
+
+      // In the foreground: no notifications.
+      await A.page.evaluate(() => {
+        delete document.visibilityState;
+        window.__notes.length = 0;
+      });
+      await sendFiles(B.page, [], 'Com o app aberto');
+      await waitTransfer(A.page, (t) => t.status === 'completed' && t.items.some((i) => i.text === 'Com o app aberto'), 15_000);
+      assert.equal((await A.page.evaluate(() => window.__notes)).length, 0);
+      report.push(`[e2e] auto-accept: text + file received without a tap; background notifications: ${notes.map((n) => JSON.stringify(n.body)).join(', ')}`);
+    } catch (e) {
+      await dumpDiagnostics('auto-accept', A, B);
+      throw e;
+    } finally {
+      await A.close();
+      await B.close();
+    }
+  });
+
   it('pairs by invite link (QR content) and authenticates automatically with the secret', async () => {
     const A = await launchDevice('Host', signaling.url);
     const B = await launchDevice('Guest', signaling.url);

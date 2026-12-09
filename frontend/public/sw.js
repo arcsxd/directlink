@@ -1,6 +1,6 @@
 /* DirectLink service worker: caches the app shell for offline start.
  * It never caches or intercepts transferred files (they don't go through HTTP). */
-const CACHE = 'directlink-shell-v1';
+const CACHE = 'directlink-shell-v2';
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['./', './index.html', './manifest.webmanifest', './icon.svg'])).then(() => self.skipWaiting()));
@@ -41,5 +41,16 @@ self.addEventListener('fetch', (e) => {
           return res;
         }),
     ),
+  );
+});
+
+// Tapping a "message received" notification brings the app back.
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  e.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+      for (const c of list) if ('focus' in c) return c.focus();
+      return self.clients.openWindow ? self.clients.openWindow('./') : undefined;
+    }),
   );
 });

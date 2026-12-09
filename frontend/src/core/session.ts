@@ -13,6 +13,9 @@ import { deviceId, getPeer, meetKey, newPairSecret, savePeer, secretTag, touchPe
 import { detectPlatform, type Capabilities } from './platform.ts';
 import { clampChunk, effectiveSignalingUrl, defaultSignalingUrl, parseExtraIce, type Settings } from './settings.ts';
 import { callNative, isNativeApp, onNative, haptic } from '../native/bridge.ts';
+import { appInBackground, showNotification } from './notify.ts';
+import { browserStorageRoom } from './files.ts';
+import { formatBytes } from './format.ts';
 
 export type ConnState = 'idle' | 'connecting-server' | 'waiting-peer' | 'connecting' | 'connected' | 'reconnecting' | 'closed' | 'error';
 
@@ -87,6 +90,7 @@ export class Session extends Emitter<Events> {
   private disposed = false;
   private wakeLock: { release(): Promise<void> } | null = null;
   private awake = false;
+  private linger = false;
   private unsubs: (() => void)[] = [];
   /** Remembered device this session belongs to (reconnects to it automatically). */
   private meetTarget: KnownPeer | null = null;
@@ -118,10 +122,13 @@ export class Session extends Emitter<Events> {
     this.transfers.on('request', (t) => {
       haptic('medium');
       this.emit('request', t);
+      if (this.settings.autoAccept) void this.autoAccept(t);
+      this.notifyIncoming(t);
     });
     this.transfers.on('finished', (t) => {
       recordTransfer(t, this.snap.peer?.name ?? 'Dispositivo', this.peerDevice ?? undefined);
       if (t.status === 'completed') haptic('success');
+      if (t.status === 'completed' && t.direction === 'in' && t.items.some((i) => i.meta.kind === 'file')) this.notifyIncoming(t, true);
       else if (t.status === 'failed') haptic('error');
       this.emit('finished', t);
       this.updateAwake();
@@ -725,6 +732,35 @@ export class Session extends Emitter<Events> {
     if (this.snap.conn === 'connected' || this.snap.conn === 'reconnecting') this.onLinkLost();
   }
 
+  /** Accepts an offer without asking, unless the browser clearly has no room for it. */
+  private async autoAccept(t: Transfer) {
+    const hasFiles = t.items.some((i) => i.meta.kind === 'file');
+    if (hasFiles && !this.caps.native) {
+      const room = await browserStorageRoom().catch(() => null);
+      if (room !== null && room < t.totalBytes) return; // leave it for the user, with the storage warning
+    }
+    if (t.status === 'request') this.transfers.accept(t.tid);
+  }
+
+  private notifyIncoming(t: Transfer, done = false) {
+    if (!this.settings.notify || !appInBackground()) return;
+    const who = this.snap.peer?.name ?? 'DirectLink';
+    const files = t.items.filter((i) => i.meta.kind === 'file');
+    let body: string;
+    if (done) {
+      const first = files[0]?.meta;
+      body = files.length === 1 && first?.kind === 'file' ? `Recebido: ${first.name}` : `${files.length} arquivos recebidos`;
+    } else if (!files.length) {
+      const m = t.items[0]?.meta;
+      body = m?.kind === 'text' ? m.preview + (m.length > m.preview.length ? '…' : '') : 'Nova mensagem';
+    } else {
+      const one = files.length === 1 ? files[0]?.meta : undefined;
+      body = `Enviando ${one?.kind === 'file' ? one.name : `${files.length} arquivos`} (${formatBytes(t.totalBytes)})`;
+      if (!this.settings.autoAccept) body = `Quer enviar ${body.slice(9)} — abra para aceitar`;
+    }
+    void showNotification(who, body, t.tid);
+  }
+
   // -------------------------------------------------------------------------
   // Transfers API
 
@@ -750,6 +786,13 @@ export class Session extends Emitter<Events> {
   }
 
   private updateAwake() {
+    // Native app: keep the connection for the ~30 s iOS grants after leaving the app,
+    // so messages arriving right after switching away still land (and notify).
+    const linger = isNativeApp() && this.settings.notify && this.snap.conn === 'connected';
+    if (linger !== this.linger) {
+      this.linger = linger;
+      callNative('app.stayConnected', { on: linger }).catch(() => {});
+    }
     const busy = [...this.transfers.transfers.values()].some((t) => !isFinal(t.status) && t.status !== 'request' && t.status !== 'awaiting');
     if (busy === this.awake || !this.settings.keepAwake) return;
     this.awake = busy;

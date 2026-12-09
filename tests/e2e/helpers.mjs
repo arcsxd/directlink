@@ -61,10 +61,11 @@ export async function launchDevice(name, signalingUrl, opts = {}) {
     colorScheme: opts.colorScheme ?? 'light',
   });
   await context.addInitScript(
-    ([n, s]) => {
-      if (!localStorage.getItem('directlink.settings.v1')) localStorage.setItem('directlink.settings.v1', JSON.stringify({ deviceName: n, signalingUrl: s }));
+    ([n, s, auto, notify]) => {
+      if (!localStorage.getItem('directlink.settings.v1')) localStorage.setItem('directlink.settings.v1', JSON.stringify({ deviceName: n, signalingUrl: s, autoAccept: auto, notify }));
     },
-    [name, signalingUrl],
+    // Most scenarios exercise the explicit accept/reject path; auto-accept has its own test.
+    [name, signalingUrl, opts.autoAccept ?? false, opts.notify ?? false],
   );
   const page = context.pages()[0] ?? (await context.newPage());
   const logs = [];
